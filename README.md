@@ -41,8 +41,6 @@ including a playlist built for you:
 | A Spotify Premium account and your own Spotify developer app | finding and starting music | optional |
 | The [`claude` command](https://claude.com/claude-code), signed in | chat and playlist building | optional |
 
-Built and tested on Linux. macOS support is planned.
-
 ## Install
 
 ```sh
