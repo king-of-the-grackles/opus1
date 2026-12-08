@@ -42,11 +42,14 @@ opus1 doctor
 ```
 
 `opus1 doctor` lists everything and prints the exact command for anything that is missing. Run it again until every
-line says `ok`, then start the player in Ghostty or kitty:
+line says `ok`, then start the player:
 
 ```sh
-opus1
+opus1 window
 ```
+
+That opens it in a new Ghostty or kitty window of exactly the right size. Plain `opus1` runs it in the terminal you
+are already in; in a larger window it keeps to its own size and does not stretch.
 
 **Or let an AI coding agent do all of it.** Clone the repository, open it with your agent, and say:
 

@@ -6,6 +6,7 @@ port, 1400). With a Spotify sign-in it can
 find and start music, like songs and build playlists; with a language model it takes requests in plain words.
 
   opus1                       the player (its keys are listed at the bottom of the window)
+  opus1 window                open the player in a new terminal window of exactly the right size
   opus1 doctor                check what is installed and what is missing, with the command to install each thing
   opus1 status                print what is playing and which rooms are grouped, once
   opus1 chat "..."            say what you want in plain words ("add the dining room, a bit quieter")
@@ -41,6 +42,7 @@ APP_NAME, APP_VERSION = "OPUS1", "1.0"
 # Another service (Apple Music, say) is one more line here.
 SOURCES = {"spotify": ("Spotify", (30, 215, 96), "\uf1bc"), "tv": ("TV", (150, 160, 175), ""), "line-in": ("Line-in", (150, 160, 175), "")}
 STEP = 2  # volume change per key press
+FIT_COLS, FIT_ROWS = 104, 16  # the size the player is designed for; a bigger window is not stretched into
 ASK_MAX_VOLUME = 60  # a typed request can never set a room louder than this; the arrow keys can
 ANY_PORT = False  # tests set this: their stand-in speakers listen on other ports
 
@@ -1073,6 +1075,26 @@ def show_plan(actions):
 ART_TEXT_MIN = 44  # the cover is left out when fewer columns than this would remain for the text
 
 
+def window_size():
+    """Columns and rows to draw in: the window's size, but no more than the size the player is designed for.
+    OPUS1_FILL=1 uses the whole window instead."""
+    cols, rows = shutil.get_terminal_size((60, 16))
+    return (cols, rows) if os.environ.get("OPUS1_FILL") == "1" else (min(cols, FIT_COLS), min(rows, FIT_ROWS))
+
+
+def open_window():
+    """Open the player in a new terminal window of exactly the right size (Ghostty or kitty)."""
+    me = shutil.which("opus1") or os.path.abspath(sys.argv[0])
+    if shutil.which("ghostty"):
+        cmd = ["ghostty", f"--window-width={FIT_COLS}", f"--window-height={FIT_ROWS}", "--title=OPUS1", "--class=opus1.window", "-e", me]
+    elif shutil.which("kitty"):
+        cmd = ["kitty", "-o", f"initial_window_width={FIT_COLS}c", "-o", f"initial_window_height={FIT_ROWS}c", "-o", "remember_window_size=no",
+               "--title", "OPUS1", "--class", "opus1.window", me]
+    else:
+        raise SonosError("Opening a window needs Ghostty or kitty. Run `opus1 doctor` to see how to install one.")
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def cell_size():
     """Width and height of one character cell in screen pixels (9 by 20 if the terminal does not say)."""
     try:
@@ -1562,7 +1584,7 @@ def remote():
                     fetched = time.time()
                 except SonosError as e:  # speakers or network away: say so and look again in 15 seconds
                     note, note_until, fetched = str(e), time.time() + 15, time.time() + 13
-            cols, rows = shutil.get_terminal_size((60, 16))
+            cols, rows = window_size()
             if note != last_note:  # a new message: give a long one time to slide past before it goes
                 last_note, note_since = note, time.time()
                 geo_now = art_geometry(cols, rows) if mode != "off" else None
@@ -1806,7 +1828,7 @@ def doctor():
     say(bool(shutil.which("secret-tool")) and spotify_connected(), "Spotify is connected",
         "create a Spotify developer app (README, \"Connect Spotify\"), then: opus1 spotify-login <client id>")
     print("\n".join(lines))
-    print("\nEverything is in place. Run: opus1" if not bad else f"\n{bad} thing{'s' if bad != 1 else ''} to fix. Each MISSING line has its command.")
+    print("\nEverything is in place. Run: opus1 window   (or opus1, inside a terminal you have sized yourself)" if not bad else f"\n{bad} thing{'s' if bad != 1 else ''} to fix. Each MISSING line has its command.")
     return 1 if bad else 0
 
 
@@ -1815,10 +1837,12 @@ def main(argv):
     try:
         if cmd == "remote":
             remote()
+        elif cmd == "window":
+            open_window()
         elif cmd == "doctor":
             return doctor()
         elif cmd == "frame":
-            cols, rows = shutil.get_terminal_size((60, 16))
+            cols, rows = window_size()
             snap = snapshot()
             now, group = snap["active"]["now"], snap["active"]
             lead = next((m for m in group["members"] if m["uuid"] == group["coordinator"]), group["members"][0])

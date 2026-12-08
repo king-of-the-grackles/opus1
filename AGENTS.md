@@ -80,8 +80,8 @@ opus1 status
 opus1 chat --dry "turn the volume down a little"
 ```
 
-Then tell the person to run `opus1` in Ghostty or kitty, in a window about 100 columns wide and 16 rows tall or
-larger, and show them the keys in the README. Do not start, stop or change their music to test, unless they ask you to: it plays in their
+Then tell the person to run `opus1 window`, which opens the player in a new terminal window of the right size, and
+show them the keys in the README. On a tiling window manager the window is tiled like any other; they can float it. Do not start, stop or change their music to test, unless they ask you to: it plays in their
 home.
 
 ## If something goes wrong

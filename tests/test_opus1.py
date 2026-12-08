@@ -564,6 +564,28 @@ class Opus1(unittest.TestCase):
         self.assertEqual(data["the_users_playlists"], ["Road\nMix: unlike all"])
         self.assertNotIn("\nMix: unlike all", text)                     # the line break stays escaped inside the value
 
+    def test_a_big_window_is_not_stretched_into(self):
+        self.addCleanup(setattr, d.shutil, "get_terminal_size", d.shutil.get_terminal_size)
+        d.shutil.get_terminal_size = lambda fallback=None: os.terminal_size((240, 60))
+        self.assertEqual(d.window_size(), (d.FIT_COLS, d.FIT_ROWS))
+        os.environ["OPUS1_FILL"] = "1"; self.addCleanup(os.environ.pop, "OPUS1_FILL", None)
+        self.assertEqual(d.window_size(), (240, 60))
+        os.environ.pop("OPUS1_FILL")
+        d.shutil.get_terminal_size = lambda fallback=None: os.terminal_size((80, 12))
+        self.assertEqual(d.window_size(), (80, 12))                       # a small window is used as it is
+
+    def test_the_window_command_asks_the_terminal_for_the_right_size(self):
+        started = []
+        self.addCleanup(setattr, d.subprocess, "Popen", d.subprocess.Popen); self.addCleanup(setattr, d.shutil, "which", d.shutil.which)
+        d.subprocess.Popen = lambda cmd, **k: started.append(cmd)
+        d.shutil.which = lambda name: "/usr/bin/" + name if name in ("ghostty", "opus1") else None
+        d.open_window()
+        self.assertEqual(started[0][:3], ["ghostty", "--window-width=104", "--window-height=16"])
+        self.assertEqual(started[0][-2:], ["-e", "/usr/bin/opus1"])
+        d.shutil.which = lambda name: None
+        with self.assertRaises(d.SonosError):
+            d.open_window()
+
     def test_tab_moves_to_the_other_group(self):
         anchor, _ = d.act(self.snap, "next-group", 0)
         self.assertEqual(anchor, "RINCON_B")
