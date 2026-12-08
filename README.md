@@ -46,19 +46,6 @@ whole house down from the track list with one key.
 
 Play, pause, skip, shuffle, jump to any track, like the song that is playing.
 
-### Made to be looked at
-
-The cover as a real picture that fades from one album to the next, a small wave that moves with the music, and only
-the text you need. It opens in its own window, already the right size.
-
-### Set up for you
-
-Hand the repository to your AI agent. It installs everything and connects Spotify; you sign in and approve.
-
-### Yours
-
-One Python file. It runs on your computer and talks to your speakers directly. Open source, MIT licence.
-
 ## Set it up
 
 Give this repository to your AI coding agent and ask it to set OPUS1 up:
