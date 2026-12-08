@@ -4,9 +4,16 @@
 
 A minimalist music player for the terminal that plays through the Sonos speakers on your network.
 
-![OPUS1 playing in a terminal](docs/screenshot.png)
+![OPUS1 playing a playlist, with the cover, the track list and the rooms](docs/player.png)
 
-Press `/` and say what you want.
+## Features
+
+### Just ask
+
+Press `/` and type what you want, the way you would say it. OPUS1 starts the music, moves it between rooms, sets
+the volume and builds the playlist. No menus to learn.
+
+![A request being typed into OPUS1](docs/chat.png)
 
 ```
 / play my road trip playlist
@@ -14,32 +21,42 @@ Press `/` and say what you want.
 / create a playlist based on Chris Cornell from Audioslave
 ```
 
-## Why you'll keep it open
-
-### Just ask
-Type a request the way you would say it. OPUS1 starts the music, moves it between rooms, sets the volume and builds
-the playlist. No menus to learn.
-
 ### Playlists with a point of view
+
 Name an artist and OPUS1 builds a playlist from the real connections around them: the other bands they played in,
-the deep cuts, the guest appearances, the producers and bandmates. Every song shows why it is there while it plays,
-and the playlist is saved to your Spotify account. Genres, moods and eras work too.
+the deep cuts, the guest appearances, the producers and bandmates. Every song shows why it is there while it plays
+(the amber line under the artist), and the playlist is saved to your Spotify account. Genres, moods and eras work
+too.
+
+### Find anything
+
+Ask for a playlist, an album, a song or an artist's radio station and pick from what comes back, or paste any
+Spotify link to play it.
+
+![Search results in OPUS1](docs/search.png)
 
 ### The whole house in one glance
-Every room, what is playing, and how loud. Add a room, drop a room, or turn everything down with one key.
+
+Every room, what is playing, and how loud. Press `r` to add a room, drop a room or set its volume, or turn the
+whole house down from the track list with one key.
+
+![The room list in OPUS1](docs/rooms.png)
 
 ### Everything on the keyboard
-Play, pause, skip, shuffle, jump to any track, like the song that is playing. Your playlists, search, artist radio
-and any Spotify link you paste are one line away.
+
+Play, pause, skip, shuffle, jump to any track, like the song that is playing.
 
 ### Made to be looked at
+
 The cover as a real picture that fades from one album to the next, a small wave that moves with the music, and only
 the text you need. It opens in its own window, already the right size.
 
 ### Set up for you
+
 Hand the repository to your AI agent. It installs everything and connects Spotify; you sign in and approve.
 
 ### Yours
+
 One Python file. It runs on your computer and talks to your speakers directly. Open source, MIT licence.
 
 ## Set it up
@@ -54,7 +71,7 @@ in, and accepting terms. The rest of this section is written for the agent.
 ### For the agent: how to set OPUS1 up
 
 You are setting OPUS1 up for the person you are working with. The goal is a complete setup: every line of
-`opus1 doctor` says `ok`, so the player looks and works as it does in the picture above. Do all of it yourself, in
+`opus1 doctor` says `ok`, so the player looks and works as it does in the pictures above. Do all of it yourself, in
 this order. Stop only where a step says **the person does this**, or where a rule below says to ask.
 
 **Rules**
