@@ -1442,8 +1442,8 @@ def frame(snap, cursor, cols, rows, note="", chat=None, results=None, art=None, 
     lines = [logo(now["state"] == "PLAYING") + " " + badge + (" " + DIM + tag + OFF if tag else "") + gap + shown_right, ""]
     if now["title"]:
         heart = "  ♥" if now.get("liked") else ""
-        lines.append(BOLD + clip(now["title"], w - len(heart)) + OFF + rgb(AMBER, heart))
-        lines.append(DIM + clip(" · ".join(x for x in (now["artist"], now["album"]) if x), w) + OFF)
+        lines.append(BOLD + scroll(now["title"], w - len(heart)) + OFF + rgb(AMBER, heart))  # too long for the line: it slides
+        lines.append(DIM + scroll(" · ".join(x for x in (now["artist"], now["album"]) if x), w) + OFF)
     else:
         lines.append(DIM + "Nothing playing" + OFF)
         lines.append(DIM + clip("Press / and ask for a playlist, album or song", w) + OFF)

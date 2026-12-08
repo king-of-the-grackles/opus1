@@ -594,6 +594,15 @@ class Opus1(unittest.TestCase):
         with self.assertRaises(d.SonosError):
             d.open_window()
 
+    def test_a_long_title_or_album_slides_and_is_never_cut_with_dots(self):
+        now = self.snap["active"]["now"]
+        now.update(title="Tennessee (Remastered 2012 Anniversary Edition With Bonus Material)", artist="Arrested Development",
+                   album="3 Years, 5 Months And 2 Days In The Life Of... (Deluxe Edition)")
+        plain = [re.sub(r"\x1b\[[0-9;]*m", "", x) for x in d.frame(self.snap, 0, 62, 16)]
+        self.assertTrue(all(len(x) <= 62 for x in plain))
+        self.assertNotIn("…", plain[2] + plain[3])
+        self.assertEqual(len(plain[3].strip()), 60)                      # the line is full: a moving window onto the text
+
     def test_tab_moves_to_the_other_group(self):
         anchor, _ = d.act(self.snap, "next-group", 0)
         self.assertEqual(anchor, "RINCON_B")
