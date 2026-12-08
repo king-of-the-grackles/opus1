@@ -1,11 +1,12 @@
 # OPUS1
 
-A retro music player for the terminal that plays through your Sonos speakers.
+A retro music player for the terminal that plays through the Sonos speakers on your network.
 
 ![OPUS1 playing in a terminal](docs/screenshot.png)
 
-OPUS1 is one Python file with no packages to install. It talks to the speakers on your network directly, shows what
-is playing with its cover, and lets you pick rooms, set volumes, skip, shuffle and like songs from the keyboard. Add a
+OPUS1 is one Python file with no packages to install. It works with Sonos speakers only, and only those on the same
+network as your computer: it finds them there and talks to them directly. It does not play through the computer's
+own speakers, Bluetooth speakers or other brands. It shows what is playing with its cover, and lets you pick rooms, set volumes, skip, shuffle and like songs from the keyboard. Add a
 Spotify sign-in and it can find and start music. Add a language model and you can ask for things in plain words,
 including a playlist built for you:
 
@@ -32,7 +33,7 @@ including a playlist built for you:
 | | Needed for | Required? |
 |---|---|---|
 | Linux, Python 3.9 or newer | everything | yes |
-| Sonos speakers on the same network | everything | yes |
+| One or more Sonos speakers on the same network as this computer | everything | yes |
 | ImageMagick | cover art | optional |
 | Ghostty or kitty | cover art as a real picture (other terminals get coloured blocks) | optional |
 | A [Nerd Font](https://www.nerdfonts.com) in the terminal | logos and solid play and pause icons | optional |
@@ -112,7 +113,7 @@ The same requests work from a shell: `opus1 chat "pause"`. Add `--dry` to see wh
 
 Everything runs on your computer. Requests go to three places and nowhere else:
 
-- **Your speakers**, on your own network.
+- **Your Sonos speakers**, on your own network.
 - **Spotify**, with your own app and sign-in, for search, playlists, likes and cover pictures.
 - **The language model**, only when you use chat or build a playlist. It is sent your request, the names and volumes
   of your rooms, the song that is playing, the names of your playlists and, when building from a playlist, that

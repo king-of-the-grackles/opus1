@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""OPUS1: a retro music player for the terminal that plays through Sonos speakers.
+"""OPUS1: a retro music player for the terminal that plays through the Sonos speakers on your network.
 
-It talks to the speakers on your network directly (their local control port, 1400). With a Spotify sign-in it can
+It works with Sonos speakers only. It finds the ones on the same network as this computer and talks to them directly
+(their local control port, 1400); no sound comes out of the computer itself. With a Spotify sign-in it can
 find and start music, like songs and build playlists; with a language model it takes requests in plain words.
 
   opus1                       the player (its keys are listed at the bottom of the window)

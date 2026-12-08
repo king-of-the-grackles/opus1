@@ -1,6 +1,7 @@
 # Setting up OPUS1: instructions for an AI agent
 
-You are helping a person install and set up OPUS1, a terminal music player for Sonos speakers. Do the steps below in
+You are helping a person install and set up OPUS1, a terminal music player. It works only with Sonos speakers that
+are on the same network as the computer; if the person has no Sonos speakers, say so and stop. Do the steps below in
 order. Do as much as you can yourself, and stop at the points marked **the person does this**.
 
 ## Ground rules
