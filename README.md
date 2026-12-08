@@ -1,12 +1,12 @@
 # OPUS1
 
+**Your music, in every room, from one small window.**
+
 A minimalist music player for the terminal that plays through the Sonos speakers on your network.
 
 ![OPUS1 playing in a terminal](docs/screenshot.png)
 
-OPUS1 finds the Sonos speakers on your network and talks to them directly. It shows what is playing with its cover,
-lets you pick rooms, set volumes, skip, shuffle and like songs from the keyboard, finds and starts music from
-Spotify, and takes requests in plain words, including a playlist built for you:
+Press `/` and say what you want.
 
 ```
 / play my road trip playlist
@@ -14,17 +14,33 @@ Spotify, and takes requests in plain words, including a playlist built for you:
 / create a playlist based on Chris Cornell from Audioslave
 ```
 
-## What it does
+## Why you'll keep it open
 
-- **Now playing:** title, artist, album, progress and cover art (a real picture in Ghostty and kitty).
-- **Rooms:** add or remove rooms from the music, and set each room's volume.
-- **Playback:** play, pause, skip, shuffle, and jump to any track in the list.
-- **Spotify:** start your playlists, search for playlists, albums, songs and artists, start an artist's radio
-  station, like the song that is playing, and play any pasted Spotify link.
-- **Chat:** press `/` and type what you want. A language model turns it into the player's own actions and nothing else.
-- **Playlists built for you:** name an artist, band, genre or mood. For an artist the picks come from real
-  connections (other bands and side projects, deep cuts, guest appearances, bandmates and producers), each with its
-  reason shown while it plays. The playlist is saved to your Spotify account as a private playlist.
+### Just ask
+Type a request the way you would say it. OPUS1 starts the music, moves it between rooms, sets the volume and builds
+the playlist. No menus to learn.
+
+### Playlists with a point of view
+Name an artist and OPUS1 builds a playlist from the real connections around them: the other bands they played in,
+the deep cuts, the guest appearances, the producers and bandmates. Every song shows why it is there while it plays,
+and the playlist is saved to your Spotify account. Genres, moods and eras work too.
+
+### The whole house in one glance
+Every room, what is playing, and how loud. Add a room, drop a room, or turn everything down with one key.
+
+### Everything on the keyboard
+Play, pause, skip, shuffle, jump to any track, like the song that is playing. Your playlists, search, artist radio
+and any Spotify link you paste are one line away.
+
+### Made to be looked at
+The cover as a real picture that fades from one album to the next, a small wave that moves with the music, and only
+the text you need. It opens in its own window, already the right size.
+
+### Set up for you
+Hand the repository to your AI agent. It installs everything and connects Spotify; you sign in and approve.
+
+### Yours
+One Python file. It runs on your computer and talks to your speakers directly. Open source, MIT licence.
 
 ## Set it up
 
