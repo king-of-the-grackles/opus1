@@ -84,12 +84,18 @@ forgets it.
 | `[` `]` | previous and next track |
 | `l` | like the playing song (again to undo) |
 | `s` | shuffle on and off |
-| `t` | move into the track list; arrows choose, Enter plays, Esc goes back |
-| `↑` `↓` | choose a room |
-| `Enter` | add the chosen room to the music, or remove it |
-| `←` `→` | volume of the chosen room |
-| `tab` | switch to another group of rooms |
 | `q` | quit |
+
+The arrow keys work in the track list to begin with:
+
+| Key | In the track list | In the room list |
+|---|---|---|
+| `↑` `↓` | choose a track | choose a room |
+| `Enter` | play the chosen track | add the room to the music, or remove it |
+| `←` `→` | volume of every room that is playing | volume of the chosen room |
+| | `r` moves to the room list | `t` or `Esc` moves back to the tracks |
+
+`tab` switches to another group of rooms when two things are playing.
 
 The same requests work from a shell: `opus1 chat "pause"`. Add `--dry` to see what a request would do without doing it.
 

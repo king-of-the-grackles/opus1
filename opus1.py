@@ -1339,9 +1339,13 @@ def pad(text, width):
 
 # Each hint is (the key, what it does). Keys are drawn in the colour of the message line under them, since that is
 # where a key's result shows; the words beside them stay dim.
-KEY_HINTS = [("/", "chat"), ("space", "play"), ("[ ]", "skip"), ("l", "like"), ("s", "shuffle"), ("t", "tracks"),
-             ("↑↓", "room"), ("⏎", "add/remove room"), ("←→", "vol"), ("tab", "group"), ("q", "quit")]
-KEY_DROP = ["tab", "⏎", "←→", "↑↓", "q", "t", "s", "l"]  # left out, in this order, when the line is too long
+# Each hint is (the key, what it does). Keys are drawn in the colour of the message line under them, since that is
+# where a key's result shows; the words beside them stay dim. The first row is the same everywhere; the second row
+# belongs to the list the arrow keys are working in: the tracks (the default) or the rooms.
+KEYS_ALWAYS = [("/", "chat"), ("space", "play"), ("[ ]", "skip"), ("l", "like"), ("s", "shuffle")]
+KEYS_IN = {"tracks": [("↑↓", "track"), ("⏎", "play it"), ("←→", "volume"), ("r", "rooms"), ("q", "quit")],
+           "rooms": [("↑↓", "room"), ("⏎", "add/remove"), ("←→", "volume"), ("t", "tracks"), ("q", "quit")],
+           "rooms only": [("↑↓", "room"), ("⏎", "add/remove"), ("←→", "volume"), ("q", "quit")]}
 
 
 def play_icons():
@@ -1351,39 +1355,34 @@ def play_icons():
     return ("\uf04b ", "\uf04c ", "\uf04d ") if icon_font() else ("▶ ", "ǁ ", "■ ")
 
 
-def key_lines(w, playing=False):
-    """The key hints, on one line when they fit and on two when they do not. The space key shows what it will do
-    next: pause while music plays, play when it does not."""
+def key_lines(w, playing=False, area="rooms only"):
+    """The key hints: a row that is always the same, and a row for the list the arrow keys are working in. The space
+    key shows what it will do next: pause while music plays, play when it does not."""
     play, pause, _ = play_icons()
-    hints = [("space", f"{pause}pause" if playing else f"{play}play") if k == "space" else (k, what) for k, what in KEY_HINTS]
+    first = [("space", f"{pause}pause" if playing else f"{play}play") if k == "space" else (k, what) for k, what in KEYS_ALWAYS]
 
-    def wrap(items):
-        rows, row = [], []
-        for h in items:
-            if row and len("  ".join(f"{k} - {what}" for k, what in row + [h])) > w:
-                rows.append(row); row = []
-            row.append(h)
-        return rows + [row]
+    def fit(row):  # hints that do not fit are left off the end of their row
+        row = list(row)
+        while len(row) > 1 and len("  ".join(f"{k} - {what}" for k, what in row)) > w:
+            row.pop()
+        return "  ".join(rgb(AMBER, k) + DIM + " - " + what + OFF for k, what in row)
 
-    for drop in KEY_DROP:
-        if len(wrap(hints)) <= 2:
-            break
-        hints = [h for h in hints if h[0] != drop]
-    return ["  ".join(rgb(AMBER, k) + DIM + " - " + what + OFF for k, what in row) for row in wrap(hints)[:2]]
+    return [fit(first), fit(KEYS_IN[area])]
 
 
-def room_lines(snap, cursor, width, dim_cursor=False):
-    """The room list: who is in the group, and each room's volume. Every line is `width` wide at most."""
-    active = snap["active"]
-    in_group = {m["uuid"] for m in active["members"]}
-    names = " + ".join(m["name"] for m in active["members"])
+def room_lines(snap, cursor, width, active=True):
+    """The room list: who is in the group, and each room's volume. Every line is `width` wide at most. The cursor shows
+    only while the arrow keys are working in this list."""
+    group = snap["active"]
+    in_group = {m["uuid"] for m in group["members"]}
+    names = " + ".join(m["name"] for m in group["members"])
     name_w = min(max(len(m["name"]) for m in snap["rooms"]), max(8, width - 14))
     vol_w = max(4, min(40, width - name_w - 10))
-    out = [DIM + "ROOMS  " + OFF + clip(names, max(4, width - 7))]
+    out = [(rgb(AMBER, "ROOMS  ") if active else DIM + "ROOMS  " + OFF) + clip(names, max(4, width - 7))]
     for i, m in enumerate(snap["rooms"]):
         on = m["uuid"] in in_group
         mark = rgb(GREEN, "●") if on else DIM + "○" + OFF
-        point = (DIM + "›" + OFF if dim_cursor else rgb(AMBER, "›")) if i == cursor else " "
+        point = rgb(AMBER, "›") if active and i == cursor else " "
         label = clip(m["name"], name_w).ljust(name_w)
         label = (BOLD + label + OFF) if on else (DIM + label + OFF)
         v = m["volume"]
@@ -1392,33 +1391,31 @@ def room_lines(snap, cursor, width, dim_cursor=False):
     return out
 
 
-def track_lines(tracks, current, focus, width, count):
-    """A window of `count` tracks from the queue, around the chosen one (or the one playing)."""
+def track_lines(tracks, current, focus, width, count, active=True):
+    """A window of `count` tracks from the queue, around the chosen one (or the one playing). The heading is the
+    playlist or album's name when it is known. The cursor shows only while the arrow keys are working in this list."""
     items = tracks["items"]
     chosen = focus if focus is not None else max(0, current - 1)
     start = max(0, min(chosen - count // 2, len(items) - count))
     count_text = f"{current}/{len(items)}" if current else f"{len(items)}"
-    if focus is not None:
-        out = [DIM + clip(f"TRACKS  {count_text}   ↑↓ choose  ⏎ play  esc back", width) + OFF]
-    elif tracks.get("source"):  # the playlist or album's name leads the list
-        out = [rgb(AMBER, scroll(tracks["source"], max(6, width - len(count_text) - 2))) + DIM + "  " + count_text + OFF]
-    else:
-        out = [DIM + clip(f"TRACKS  {count_text}", width) + OFF]
+    title = scroll(tracks["source"], max(6, width - len(count_text) - 2)) if tracks.get("source") else "TRACKS"
+    out = [(rgb(AMBER, title) if active else DIM + title + OFF) + DIM + "  " + count_text + OFF]
     for i in range(start, min(len(items), start + count)):
         t = items[i]
         text = clip(t["title"] + (f" · {t['artist']}" if t["artist"] else ""), max(6, width - 7))
-        mark = rgb(AMBER, "›") if i == focus else " "
+        mark = rgb(AMBER, "›") if active and i == focus else " "
         if i == current - 1:
             out.append(f"{mark} " + rgb(GREEN, f"{i + 1:>3} ") + BOLD + text + OFF)
         else:
-            out.append(f"{mark} " + DIM + f"{i + 1:>3} " + OFF + (text if i == focus else DIM + text + OFF))
+            out.append(f"{mark} " + DIM + f"{i + 1:>3} " + OFF + (text if active and i == focus else DIM + text + OFF))
     return out
 
 
-def frame(snap, cursor, cols, rows, note="", chat=None, results=None, art=None, tracks=None, focus=None, note_since=None):
+def frame(snap, cursor, cols, rows, note="", chat=None, results=None, art=None, tracks=None, focus=None, note_since=None, area=None):
     """The whole window as a list of lines, each at most `cols` wide when printed.
     art: {"cols": n, "rows": [one piece per row]} for the cover on the left. tracks: {"items": [...], "source": name}.
-    focus: the track the cursor is on while the track list is being used, else None."""
+    focus: the track the cursor is on, or None while it follows the music. area: the list the arrow keys are working
+    in, "tracks" or "rooms"; tracks when there is a track list, unless told otherwise."""
     side = art["cols"] + 2 if art and cols - art["cols"] - 2 >= ART_TEXT_MIN else 0  # room on the left for the cover
     w = max(30, cols - 2 - side)
     active, now = snap["active"], snap["active"]["now"]
@@ -1458,7 +1455,9 @@ def frame(snap, cursor, cols, rows, note="", chat=None, results=None, art=None, 
     else:
         lines.append(DIM + "─" * w + OFF)
     lines.append("")
-    keys = key_lines(w, now["state"] in ("PLAYING", "TRANSITIONING"))
+    listed = bool(tracks and tracks["items"]) and w >= 60
+    area = (area or "tracks") if listed else "rooms only"
+    keys = key_lines(w, now["state"] in ("PLAYING", "TRANSITIONING"), area)
     # Rows for the lists: what is left after their heading, one blank row, the key hints and the message line.
     body = max(len(snap["rooms"]), rows - len(lines) - 3 - len(keys))
     if results:
@@ -1466,10 +1465,11 @@ def frame(snap, cursor, cols, rows, note="", chat=None, results=None, art=None, 
         for i, r in enumerate(results[:5], 1):
             tail = f"  {r['kind']}" + (f" · {r['by']}" if r["by"] else "")
             lines.append(rgb(GREEN, f"  {i}  ") + BOLD + clip(r["name"], max(10, w - 5 - len(tail))) + OFF + DIM + clip(tail, max(0, w - 15)) + OFF)
-    elif tracks and tracks["items"] and w >= 60:  # two columns: rooms, then the track list
-        left_w = min(36, max(30, w * 45 // 100))
-        left = room_lines(snap, cursor, left_w, dim_cursor=focus is not None)
-        right = track_lines(tracks, now.get("track", 0), focus, w - left_w - 3, body)
+    elif listed:  # two columns: the track list, then the rooms
+        right_w = min(34, max(29, w * 45 // 100))
+        left_w = w - right_w - 3
+        left = track_lines(tracks, now.get("track", 0), focus, left_w, body, active=area == "tracks")
+        right = room_lines(snap, cursor, right_w, active=area == "rooms")
         for i in range(max(len(left), len(right))):
             lines.append(pad(left[i] if i < len(left) else "", left_w) + "   " + (right[i] if i < len(right) else ""))
     else:
@@ -1562,6 +1562,7 @@ def remote():
     why_cache = {}  # why each discovery pick was chosen, read from the state folder once and after each new set
     last_note, note_since = "", 0.0  # the message last seen, and when it appeared
     kept = None  # the cover last shown, kept on screen while the next one loads
+    area = "tracks"  # the list the arrow keys work in: the tracks by default, the rooms after pressing r
     queues, focus = {}, None  # queues: lead room -> {"update", "items", "total", "at"}; focus: cursor in the track list, or None
 
     def cover(key, showing):
@@ -1706,7 +1707,7 @@ def remote():
                 focus = None
             if shown_since is not None and shown != last_note:
                 shown_since = time.time()  # a message that arrived during this pass starts from its beginning
-            lines = frame(snap, cursor, cols, rows, shown, typing, (music or {}).get("results"), art, tracks, focus, shown_since) if snap else [" " + (shown + " · trying again" if shown else "Looking for speakers…")]
+            lines = frame(snap, cursor, cols, rows, shown, typing, (music or {}).get("results"), art, tracks, focus, shown_since, area) if snap else [" " + (shown + " · trying again" if shown else "Looking for speakers…")]
             sys.stdout.write("\x1b[H" + "".join(line + "\x1b[K\r\n" for line in lines[:-1]) + lines[-1] + "\x1b[K\x1b[J")
             sys.stdout.flush()
             if not pending:
@@ -1747,24 +1748,44 @@ def remote():
                         note = str(e)
                     note_until, fetched = time.time() + 20, time.time() - 1
                     continue
-            if focus is not None:  # the track list has the keys
-                if raw in (b"\x1b[A", b"k"):
-                    focus = max(0, focus - 1)
-                elif raw in (b"\x1b[B", b"j"):
-                    focus = min(len(tracks["items"]) - 1, focus + 1)
-                elif raw in (b"\x1b[5~", b"\x1b[6~"):
-                    focus = max(0, min(len(tracks["items"]) - 1, focus + (-10 if raw == b"\x1b[5~" else 10)))
-                elif raw in (b"\r", b"\n"):
-                    try:
-                        soap(lead["host"], "AVTransport", "Seek", InstanceID=0, Unit="TRACK_NR", Target=focus + 1)
-                        soap(lead["host"], "AVTransport", "Play", InstanceID=0, Speed=1)
-                        note = "Playing " + tracks["items"][focus]["title"]
-                    except SonosError as e:
-                        note = str(e)
-                    focus, note_until, fetched = None, time.time() + 6, time.time() - 1.4
-                elif raw in (b"\x1b", b"t", b"q"):
-                    focus = None
+            listed = bool(tracks and tracks["items"])
+            if raw == b"r" and snap:  # into the room list
+                area = "rooms"
                 continue
+            if raw == b"t" and snap:  # back to the track list
+                if listed:
+                    area, focus = "tracks", None
+                else:
+                    note, note_until = "No track list for this: a radio station, or music not started from this player", time.time() + 6
+                continue
+            if raw == b"\x1b" and snap and listed and not (music and music["results"]):
+                area, focus = "tracks", None  # Esc always comes back to the tracks, following the music
+                continue
+            if listed and area == "tracks" and snap:  # the arrow keys work in the track list
+                playing_now, last = max(0, snap["active"]["now"].get("track", 1) - 1), len(tracks["items"]) - 1
+                at = playing_now if focus is None else focus
+                if raw in (b"\x1b[A", b"k", b"\x1b[B", b"j", b"\x1b[5~", b"\x1b[6~"):
+                    focus = max(0, min(last, at + {b"\x1b[A": -1, b"k": -1, b"\x1b[B": 1, b"j": 1, b"\x1b[5~": -10, b"\x1b[6~": 10}[raw]))
+                    continue
+                if raw in (b"\r", b"\n"):
+                    if focus is not None:
+                        try:
+                            soap(lead["host"], "AVTransport", "Seek", InstanceID=0, Unit="TRACK_NR", Target=focus + 1)
+                            soap(lead["host"], "AVTransport", "Play", InstanceID=0, Speed=1)
+                            note = "Playing " + tracks["items"][focus]["title"]
+                        except SonosError as e:
+                            note = str(e)
+                        focus, note_until, fetched = None, time.time() + 6, time.time() - 1.4
+                    continue
+                if raw in (b"\x1b[C", b"+", b"=", b"\x1b[D", b"-"):  # volume of every room that is playing, together
+                    step = STEP if raw in (b"\x1b[C", b"+", b"=") else -STEP
+                    try:
+                        for m in snap["active"]["members"]:
+                            if m.get("volume") is not None:
+                                m["volume"] = set_volume(m["host"], m["volume"] + step)
+                    except SonosError as e:
+                        note, note_until = str(e), time.time() + 4
+                    continue
             if raw == b"l" and snap:
                 now = snap["active"]["now"]
                 if music is None:
@@ -1778,12 +1799,6 @@ def remote():
                     except SonosError as e:
                         note = str(e)
                 note_until = time.time() + 6
-                continue
-            if raw == b"t" and snap:
-                if tracks and tracks["items"]:
-                    focus = max(0, min(len(tracks["items"]) - 1, snap["active"]["now"].get("track", 1) - 1))
-                else:
-                    note, note_until = "No track list for this: a radio station, or music not started from this player", time.time() + 6
                 continue
             key = KEYS.get(raw)
             if key == "quit":

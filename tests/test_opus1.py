@@ -266,10 +266,21 @@ class Opus1(unittest.TestCase):
         update, items = d.queue_tracks(self.house.office.host)
         self.assertEqual((update, [i["title"] for i in items]), ("x-sonos-spotify:first?sid=12&sn=2", ["One", "Two & Three", "Four"]))
         tracks = {"items": items, "source": "Road Mix"}
-        text = "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", line) for line in d.frame(self.snap, 0, 103, 15, tracks=tracks, focus=2))
-        self.assertIn("Road Mix  2/3", "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", line) for line in d.frame(self.snap, 0, 103, 15, tracks=tracks)))
-        for want in ("shuffle off", "TRACKS  2/3", "Two & Three · The Band", "›   3 Four", "Dining Room"):
+        plain = lambda **k: [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in d.frame(self.snap, 0, 103, 16, tracks=tracks, **k)]
+        tracks_first = plain(focus=2)                                     # the arrow keys start in the track list
+        text = "\n".join(tracks_first)
+        for want in ("shuffle off", "Road Mix  2/3", "Two & Three · The Band", "›   3 Four", "Dining Room", "↑↓ - track", "r - rooms"):
             self.assertIn(want, text)
+        row = next(x for x in tracks_first if "Two & Three" in x)
+        self.assertLess(row.index("Two & Three"), row.index("Office"))    # tracks on the left, rooms on the right
+        self.assertNotIn("› ○ Dining Room", text)                        # no room cursor while the keys are in the tracks
+        in_rooms = "\n".join(plain(focus=2, area="rooms"))
+        for want in ("› ○ Dining Room", "↑↓ - room", "⏎ - add/remove", "t - tracks"):
+            self.assertIn(want, in_rooms)
+        self.assertNotIn("›   3 Four", in_rooms)
+        tracks["source"] = ""
+        self.assertIn("TRACKS  2/3", "\n".join(plain()))
+        tracks["source"] = "Road Mix"
         for cols in (60, 80, 103, 160):
             for line in d.frame(self.snap, 0, cols, 15, tracks=tracks):
                 self.assertLessEqual(d.visible(line), cols)
@@ -471,22 +482,20 @@ class Opus1(unittest.TestCase):
         self.snap["active"]["now"]["state"] = "STOPPED"
         self.assertIn("space - ▶ play", keys())
 
-    def test_the_hints_wrap_onto_a_second_line_so_none_is_lost(self):
+    def test_the_hints_are_two_rows_and_the_second_follows_the_active_list(self):
         plain = lambda lines: [re.sub(r"\x1b\[[0-9;]*m", "", x) for x in lines]
-        two = plain(d.key_lines(66, True))
-        self.assertEqual(len(two), 2)
-        for word in ("chat", "pause", "skip", "like", "shuffle", "tracks", "room", "add/remove room", "vol", "quit"):
-            self.assertIn(word, " ".join(two), word)
-        self.assertTrue(all(len(x) <= 66 for x in two))
-        self.assertEqual(len(d.key_lines(140, True)), 1)                 # a wide window keeps them on one line
-        tight = plain(d.key_lines(30, True))
+        in_tracks, in_rooms, only_rooms = (plain(d.key_lines(66, True, area)) for area in ("tracks", "rooms", "rooms only"))
+        self.assertEqual(in_tracks[0], in_rooms[0])
+        for word in ("chat", "pause", "skip", "like", "shuffle"):
+            self.assertIn(word, in_tracks[0], word)
+        self.assertEqual(in_tracks[1], "↑↓ - track  ⏎ - play it  ←→ - volume  r - rooms  q - quit")
+        self.assertEqual(in_rooms[1], "↑↓ - room  ⏎ - add/remove  ←→ - volume  t - tracks  q - quit")
+        self.assertNotIn("tracks", only_rooms[1])                        # nothing to switch to when there is no track list
+        tight = plain(d.key_lines(30, True, "tracks"))
         self.assertTrue(len(tight) == 2 and all(len(x) <= 30 for x in tight) and "chat" in tight[0])
-        full = plain(d.frame(self.snap, 0, 68, 15, "Shuffle on"))
-        self.assertEqual((len(full), full[-1].strip()), (15, "Shuffle on"))
-        self.assertIn("tracks", full[-2]); self.assertIn("chat", full[-3])
-        roomy = plain(d.frame(self.snap, 0, 68, 16))                     # one more row: a blank line separates the lists from the hints
-        self.assertEqual((len(roomy), roomy[-4].strip()), (16, ""))
-        self.assertIn("chat", roomy[-3])
+        full = plain(d.frame(self.snap, 0, 68, 16, "Shuffle on"))
+        self.assertEqual((len(full), full[-1].strip(), full[-4].strip()), (16, "Shuffle on", ""))
+        self.assertIn("room", full[-2]); self.assertIn("chat", full[-3])
 
     def test_a_long_reason_for_a_pick_slides_past(self):
         now = self.snap["active"]["now"]
