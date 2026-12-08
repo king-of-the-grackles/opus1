@@ -4,9 +4,9 @@ A minimalist music player for the terminal that plays through the Sonos speakers
 
 ![OPUS1 playing in a terminal](docs/screenshot.png)
 
-OPUS1 is one Python file with no packages to install. It works with Sonos speakers only, and only those on the same
-network as your computer: it finds them there and talks to them directly. It does not play through the computer's
-own speakers, Bluetooth speakers or other brands. It shows what is playing with its cover, and lets you pick rooms, set volumes, skip, shuffle and like songs from the keyboard. Add a
+OPUS1 is one Python file with no packages to install. It finds the Sonos speakers on your network and talks to
+them directly, shows what is playing with its cover, and lets you pick rooms, set volumes, skip, shuffle and like
+songs from the keyboard. Add a
 Spotify sign-in and it can find and start music. Add a language model and you can ask for things in plain words,
 including a playlist built for you:
 
@@ -41,8 +41,7 @@ including a playlist built for you:
 | A Spotify Premium account and your own Spotify developer app | finding and starting music | optional |
 | The [`claude` command](https://claude.com/claude-code), signed in | chat and playlist building | optional |
 
-macOS is untested. The speaker controls should work there; the Spotify sign-in is stored with `secret-tool`, which
-macOS does not have.
+Built and tested on Linux. macOS support is planned.
 
 ## Install
 
