@@ -45,11 +45,10 @@ opus1 doctor
 line says `ok`, then start the player:
 
 ```sh
-opus1 window
+opus1
 ```
 
-That opens it in a new Ghostty or kitty window of exactly the right size. Plain `opus1` runs it in the terminal you
-are already in; in a larger window it keeps to its own size and does not stretch.
+It opens in its own window, sized to fit. To run it inside the terminal you are already in, use `opus1 here`.
 
 **Or let an AI coding agent do all of it.** Clone the repository, open it with your agent, and say:
 

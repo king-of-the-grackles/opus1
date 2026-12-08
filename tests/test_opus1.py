@@ -574,15 +574,23 @@ class Opus1(unittest.TestCase):
         d.shutil.get_terminal_size = lambda fallback=None: os.terminal_size((80, 12))
         self.assertEqual(d.window_size(), (80, 12))                       # a small window is used as it is
 
-    def test_the_window_command_asks_the_terminal_for_the_right_size(self):
+    def test_opus1_opens_its_own_window_of_the_right_size(self):
         started = []
-        self.addCleanup(setattr, d.subprocess, "Popen", d.subprocess.Popen); self.addCleanup(setattr, d.shutil, "which", d.shutil.which)
+        for obj, name in ((d.subprocess, "Popen"), (d.shutil, "which"), (d, "float_on_hyprland"), (d, "remote")):
+            self.addCleanup(setattr, obj, name, getattr(obj, name))
         d.subprocess.Popen = lambda cmd, **k: started.append(cmd)
+        d.float_on_hyprland = lambda: started.append("float")
         d.shutil.which = lambda name: "/usr/bin/" + name if name in ("ghostty", "opus1") else None
         d.open_window()
-        self.assertEqual(started[0][:3], ["ghostty", "--window-width=104", "--window-height=16"])
-        self.assertEqual(started[0][-2:], ["-e", "/usr/bin/opus1"])
+        self.assertEqual(started[0][:3], ["ghostty", f"--window-width={d.FIT_COLS + 4}", f"--window-height={d.FIT_ROWS + 2}"])
+        self.assertEqual((started[0][-3:], started[1]), (["-e", "/usr/bin/opus1", "here"], "float"))   # the window runs the player in place
+        ran = []
+        d.remote = lambda: ran.append("here")
+        self.assertEqual((d.main(["opus1", "here"]), ran), (0, ["here"]))
+        os.environ["WAYLAND_DISPLAY"] = "wayland-test"; self.addCleanup(os.environ.pop, "WAYLAND_DISPLAY", None)
+        self.assertTrue(d.can_open_window())
         d.shutil.which = lambda name: None
+        self.assertFalse(d.can_open_window())                            # no such terminal: plain opus1 runs where it is
         with self.assertRaises(d.SonosError):
             d.open_window()
 

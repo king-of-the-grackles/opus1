@@ -5,8 +5,8 @@ It finds the Sonos speakers on the same network as this computer and talks to th
 port, 1400). With a Spotify sign-in it can
 find and start music, like songs and build playlists; with a language model it takes requests in plain words.
 
-  opus1                       the player (its keys are listed at the bottom of the window)
-  opus1 window                open the player in a new terminal window of exactly the right size
+  opus1                       open the player in its own terminal window, sized to fit
+  opus1 here                  run the player in this terminal instead
   opus1 doctor                check what is installed and what is missing, with the command to install each thing
   opus1 status                print what is playing and which rooms are grouped, once
   opus1 chat "..."            say what you want in plain words ("add the dining room, a bit quieter")
@@ -1082,17 +1082,45 @@ def window_size():
     return (cols, rows) if os.environ.get("OPUS1_FILL") == "1" else (min(cols, FIT_COLS), min(rows, FIT_ROWS))
 
 
+def can_open_window():
+    """True when running `opus1` should open its own window: there is a desktop, and Ghostty or kitty is installed."""
+    return bool((os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")) and (shutil.which("ghostty") or shutil.which("kitty")))
+
+
 def open_window():
-    """Open the player in a new terminal window of exactly the right size (Ghostty or kitty)."""
-    me = shutil.which("opus1") or os.path.abspath(sys.argv[0])
+    """Open the player in a new terminal window of the right size (Ghostty or kitty). The window is asked for a
+    little more than the player draws, to leave room for the terminal's own padding."""
+    me = [shutil.which("opus1") or os.path.abspath(sys.argv[0]), "here"]
+    wide, high = FIT_COLS + 4, FIT_ROWS + 2
     if shutil.which("ghostty"):
-        cmd = ["ghostty", f"--window-width={FIT_COLS}", f"--window-height={FIT_ROWS}", "--title=OPUS1", "--class=opus1.window", "-e", me]
+        cmd = ["ghostty", f"--window-width={wide}", f"--window-height={high}", "--title=OPUS1", "--class=opus1.window", "--background-opacity=1", "-e", *me]  # opaque: the cover and text stay readable
     elif shutil.which("kitty"):
-        cmd = ["kitty", "-o", f"initial_window_width={FIT_COLS}c", "-o", f"initial_window_height={FIT_ROWS}c", "-o", "remember_window_size=no",
-               "--title", "OPUS1", "--class", "opus1.window", me]
+        cmd = ["kitty", "-o", f"initial_window_width={wide}c", "-o", f"initial_window_height={high}c", "-o", "remember_window_size=no",
+               "--title", "OPUS1", "--class", "opus1.window", *me]
     else:
         raise SonosError("Opening a window needs Ghostty or kitty. Run `opus1 doctor` to see how to install one.")
     subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    float_on_hyprland()
+
+
+def float_on_hyprland():
+    """Hyprland tiles new windows to fill the screen. Float ours, so it takes the size it asked for."""
+    if not (os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl")):
+        return
+    try:
+        for _ in range(40):  # wait up to ten seconds for the window to appear
+            listed = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=5).stdout
+            if '"opus1.window"' in listed:
+                break
+            time.sleep(0.25)
+        for form in ('hl.dsp.window.float({ action = "enable", window = "class:opus1.window" })',   # Hyprland 0.56 and newer
+                     "setfloating class:^(opus1\\.window)$"):                                       # older versions
+            done = subprocess.run(["hyprctl", "dispatch", *form.split(" ", 1)] if form.startswith("setfloating") else ["hyprctl", "dispatch", form],
+                                  capture_output=True, text=True, timeout=5)
+            if done.stdout.strip() == "ok":
+                break
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def cell_size():
@@ -1828,14 +1856,14 @@ def doctor():
     say(bool(shutil.which("secret-tool")) and spotify_connected(), "Spotify is connected",
         "create a Spotify developer app (README, \"Connect Spotify\"), then: opus1 spotify-login <client id>")
     print("\n".join(lines))
-    print("\nEverything is in place. Run: opus1 window   (or opus1, inside a terminal you have sized yourself)" if not bad else f"\n{bad} thing{'s' if bad != 1 else ''} to fix. Each MISSING line has its command.")
+    print("\nEverything is in place. Run: opus1" if not bad else f"\n{bad} thing{'s' if bad != 1 else ''} to fix. Each MISSING line has its command.")
     return 1 if bad else 0
 
 
 def main(argv):
-    cmd = argv[1] if len(argv) > 1 else "remote"
+    cmd = argv[1] if len(argv) > 1 else ("window" if can_open_window() and sys.stdout.isatty() else "here")
     try:
-        if cmd == "remote":
+        if cmd == "here":
             remote()
         elif cmd == "window":
             open_window()
