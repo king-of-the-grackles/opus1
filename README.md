@@ -28,52 +28,104 @@ Spotify, and takes requests in plain words, including a playlist built for you:
 
 ## Set it up
 
-Install the program:
+Give this repository to your AI coding agent and ask it to set OPUS1 up:
+
+> Set up OPUS1 for me: https://github.com/king-of-the-grackles/opus1
+
+It does the installing and the configuring. You step in only where it needs you: your password for installs, signing
+in, and accepting terms. The rest of this section is written for the agent.
+
+### For the agent: how to set OPUS1 up
+
+You are setting OPUS1 up for the person you are working with. The goal is a complete setup: every line of
+`opus1 doctor` says `ok`, so the player looks and works as it does in the picture above. Do all of it yourself, in
+this order. Stop only where a step says **the person does this**, or where a rule below says to ask.
+
+**Rules**
+
+- Never type, read or handle a password, a verification code or a client secret. If a page or prompt asks for one,
+  stop and ask the person to do it.
+- Never accept terms, agreements or permission screens for the person. Show them what the page says and let them
+  click, or get a clear yes from them for that specific screen first.
+- Say what you are about to install before any `sudo` command. The password prompt is the person's approval: never
+  work around it, and if you cannot type the password, give them the exact command to run.
+- Do not write the Spotify client id, or anything else from their account, into a file in this repository.
+- Do not start, stop or change their music to test, unless they ask. It plays in their home.
+
+**1. Install the program**
 
 ```sh
 uv tool install git+https://github.com/king-of-the-grackles/opus1
 ```
 
-(`pipx install git+https://github.com/king-of-the-grackles/opus1` works the same way.) Then let it tell you what
-else it uses on your computer:
+`pipx install git+https://github.com/king-of-the-grackles/opus1` works the same way. If neither tool is installed,
+install `uv` first (`curl -LsSf https://astral.sh/uv/install.sh | sh`). If `opus1` is not found afterwards, the
+tool's bin folder, usually `~/.local/bin`, is not on the person's `PATH`: tell them, and add it to their shell
+profile if they agree. OPUS1 runs on Linux with Python 3.9 or newer.
+
+**2. Install everything `opus1 doctor` reports as MISSING**
 
 ```sh
 opus1 doctor
 ```
 
-`opus1 doctor` lists everything and prints the exact command for anything that is missing. Run it again until every
-line says `ok`, then start the player:
+Every line starts with `ok` or `MISSING`, and each `MISSING` line carries the command that fixes it. Install all of
+them. Work down the list, run the command, then run `opus1 doctor` again.
+
+- **ImageMagick, secret-tool, Ghostty:** these come from the system package manager and need `sudo`.
+- **Nerd Font:** install it, then set it as the font of the terminal OPUS1 runs in. For Ghostty that is the line
+  `font-family = "JetBrainsMono Nerd Font"` in `~/.config/ghostty/config`. This changes how their terminal looks,
+  so tell them first.
+- **The `claude` command:** run the installer that `doctor` prints. **The person does this:** signing in, by
+  running `claude` once.
+- **No Sonos speaker answered:** the computer is not on the speakers' network, or a firewall blocks outgoing
+  connections to port 1400. Work it out with the person.
+- **Spotify is connected:** that is step 3.
+
+**3. Connect Spotify**
+
+Spotify has each person use their own developer app. It is free, takes about five minutes, and needs Spotify Premium.
+If you can drive a browser, do this with the person; if not, read them these steps and wait.
+
+1. Open <https://developer.spotify.com/dashboard>.
+   - **The person does this:** signing in to Spotify.
+   - **The person does this:** accepting the Spotify Developer Terms, if the page shows them.
+2. Choose **Create app** and fill the form:
+   - App name: `OPUS1`
+   - App description: `Terminal music player for my Sonos speakers`
+   - Redirect URI: `http://127.0.0.1:8888/callback` (exactly this; then press **Add**)
+   - Leave the website empty.
+3. **The person does this:** ticking "I understand and agree with Spotify's Developer Terms of Service and Design
+   Guidelines" and pressing **Save**.
+4. Read the **Client ID** from the app's page. It is 32 letters and digits. Leave the client secret alone; it is not
+   used.
+5. Run `opus1 spotify-login <client id>` in a terminal you can keep open. It prints an address and waits up to ten
+   minutes. Set `OPUS1_NO_BROWSER=1` if you want to open the address in a browser you control.
+6. **The person does this:** pressing **Agree** on the Spotify page. It asks to see and control playback, read
+   their playlists, read and change their Liked Songs, and create private playlists.
+7. The command prints "Spotify is connected." The sign-in is kept in the desktop keyring, never in a file;
+   `opus1 spotify-logout` forgets it.
+
+If port 8888 is in use, the command says so. Find what is using it and ask the person before stopping it.
+
+**4. Check it, then hand it over**
 
 ```sh
-opus1
+opus1 doctor                                         # every line should say ok
+opus1 status                                         # what is playing, and in which rooms
+opus1 chat --dry "turn the volume down a little"     # shows what a request would do, and does nothing
 ```
 
-It opens in its own window, sized to fit. To run it inside the terminal you are already in, use `opus1 here`.
+Then tell the person to run `opus1`. It opens the player in its own window, sized to fit. Show them the keys below.
 
-**Or let an AI coding agent do all of it.** Clone the repository, open it with your agent, and say:
+**If something goes wrong**
 
-> Set up OPUS1 for me. Follow AGENTS.md.
-
-It installs everything OPUS1 uses, creates the Spotify connection with you in a browser, and checks that it all
-works. You only step in where it needs you: your password for installs, signing in, and accepting terms.
-
-OPUS1 runs on Linux with Python 3.9 or newer.
-
-## Connect Spotify
-
-Spotify requires each person to use their own developer app; an app in development mode only works for its owner
-and needs Spotify Premium. It is free and takes about five minutes.
-
-1. Open <https://developer.spotify.com/dashboard> and sign in. Accept the developer terms if asked.
-2. Choose **Create app**. Any name and description will do.
-3. Set **Redirect URI** to exactly `http://127.0.0.1:8888/callback` and add it.
-4. Tick the agreement box and save.
-5. Copy the app's **Client ID** (you do not need the client secret).
-6. Run `opus1 spotify-login <client id>`, and press **Agree** on the page that opens.
-
-OPUS1 asks for permission to see and control playback, read your playlists, read and change your Liked Songs, and
-create private playlists. The sign-in is kept in your desktop keyring, never in a file. `opus1 spotify-logout`
-forgets it.
+- **Chat says the model did not answer:** run `claude -p "hello"` to see whether the `claude` command is signed in.
+- **"Spotify said no" with a message about scope:** the sign-in predates a newer permission. Run
+  `opus1 spotify-login` again; it reuses the saved client id.
+- **Songs skip one after another with no sound:** the same Spotify account has probably started playing on another
+  device, which takes the stream away from the speakers.
+- **No cover art:** check that ImageMagick is installed and that the window is at least 72 columns wide.
 
 ## Keys
 
