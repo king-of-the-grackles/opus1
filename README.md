@@ -1,6 +1,6 @@
 # OPUS1
 
-A retro music player for the terminal that plays through the Sonos speakers on your network.
+A minimalist music player for the terminal that plays through the Sonos speakers on your network.
 
 ![OPUS1 playing in a terminal](docs/screenshot.png)
 
@@ -118,6 +118,8 @@ Everything runs on your computer. Requests go to three places and nowhere else:
 - **The language model**, only when you use chat or build a playlist. It is sent your request, the names and volumes
   of your rooms, the song that is playing, the names of your playlists and, when building from a playlist, that
   playlist's songs. It is given no tools and can only answer with the player's own actions.
+  Song and playlist names, which other people write, are passed to it as quoted data, and anything that changes your
+  Spotify account (liking a song, creating a playlist) happens only when your own words asked for it.
 
 ## Using another language model
 

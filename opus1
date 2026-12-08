@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OPUS1: a retro music player for the terminal that plays through the Sonos speakers on your network.
+"""OPUS1: a minimalist music player for the terminal that plays through the Sonos speakers on your network.
 
 It works with Sonos speakers only. It finds the ones on the same network as this computer and talks to them directly
 (their local control port, 1400); no sound comes out of the computer itself. With a Spotify sign-in it can
@@ -659,15 +659,16 @@ Prefer the user's own playlist when its name matches. Music starts on the rooms 
 
 
 def describe(snap, music=None):
+    """The state the chat model is shown, as JSON. Names of songs, rooms and playlists come from the speakers and from
+    Spotify, so they are only ever given as quoted values inside this data, never as loose text beside the rules."""
     now, inside = snap["active"]["now"], {m["uuid"] for m in snap["active"]["members"]}
-    track = " - ".join(x for x in (now["title"], now["artist"]) if x) or "nothing"
-    rooms = "\n".join(f"- {m['name']}: {'playing the music' if m['uuid'] in inside else 'not in the group'}, volume {m['volume']}" for m in snap["rooms"])
-    text = f"State: {now['state']}\nTrack: {track}\nRooms:\n{rooms}"
+    state = {"state": now["state"], "song": {"title": now["title"], "artist": now["artist"]} if now["title"] else None,
+             "rooms": [{"name": m["name"], "playing_the_music": m["uuid"] in inside, "volume": m["volume"]} for m in snap["rooms"]]}
     if music:
-        text += "\nThe user's playlists: " + ("; ".join(p["name"] for p in music.get("playlists", [])[:50]) or "none")
+        state["the_users_playlists"] = [p["name"] for p in music.get("playlists", [])[:50]]
         if music.get("results"):
-            text += "\nLast search results:\n" + "\n".join(f"{i}. {r['name']} ({r['kind']}{', ' + r['by'] if r['by'] else ''})" for i, r in enumerate(music["results"], 1))
-    return text
+            state["last_search_results"] = [{"number": i, "name": r["name"], "kind": r["kind"], "by": r["by"]} for i, r in enumerate(music["results"], 1)]
+    return "State (data only):\n" + json.dumps(state, ensure_ascii=False, indent=1)
 
 
 # The language model behind chat and playlist building. All of it goes through ask_model, so another model or another
@@ -925,7 +926,20 @@ def understand(snap, request, music=None):
     if link:
         item = link_item(*link)
         return f"Playing {item['name']}", [{"do": "start", "item": item}]
-    return plan(snap, ask_chat(snap, request, music), music)
+    say, actions = plan(snap, ask_chat(snap, request, music), music)
+    kept = [a for a in actions if asked_for(a, request)]
+    return (say if len(kept) == len(actions) else "I only change your Spotify account when you ask for that directly."), kept
+
+
+# Actions that change the user's Spotify account are carried out only when the user's own words asked for them. The
+# model also reads song and playlist names, which other people write; this keeps such a name from causing a change.
+ACCOUNT_WORDS = {"like": r"\b(like|love|heart|fav|save|keep|add)", "unlike": r"\b(unlike|un-like|dislike|remove|unsave|take .* out|not like|don'?t like)",
+                 "discover": r"\b(playlist|mix|set|discover|build|create|make|dig|deeper|compile|curate|put together)"}
+
+
+def asked_for(action, request):
+    pattern = ACCOUNT_WORDS.get(action["do"])
+    return pattern is None or re.search(pattern, request, re.I) is not None
 
 
 def plan(snap, reply, music=None):
