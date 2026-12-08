@@ -301,15 +301,19 @@ class Opus1(unittest.TestCase):
         self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:other"), "")   # something else is in the queue now
         self.assertEqual(d.source_name("RINCON_B", first), "")
 
-    def test_a_long_name_scrolls_and_a_short_one_stays_put(self):
-        self.assertEqual(d.scroll("Road Mix", 20, now=5), "Road Mix")
-        name = "Songs for the long drive home"
-        seen = [d.scroll(name, 12, now=t / 2) for t in range(len(name) + 7)]
-        self.assertEqual(seen[0], name[:12])
-        self.assertEqual(seen[2], name[2:14])                            # two characters a second
-        self.assertTrue(all(len(x) == 12 for x in seen))
-        self.assertIn(name[-9:] + "   ", seen)                           # the end comes into view, then it starts again
-        self.assertEqual(d.scroll(name, 12, now=(len(name) + 7) / 2), seen[0])
+    def test_a_long_line_rests_slides_rests_and_takes_its_turn(self):
+        self.assertEqual(d.scroll("Road Mix", 20, "list", now=5), "Road Mix")      # text that fits never moves
+        name = "Songs for the long drive home"                             # 29 characters in a 12-wide space: 17 to travel
+        speed, turn = d.SCROLL_LANES["list"]
+        at = lambda seconds: d.scroll(name, 12, "list", now=turn + seconds)
+        self.assertEqual(at(0), name[:12]); self.assertEqual(at(d.SCROLL_REST - 0.1), name[:12])     # it rests at the start
+        self.assertEqual(at(d.SCROLL_REST + 2), name[int(2 * speed):int(2 * speed) + 12])             # then slides at its own pace
+        end = d.SCROLL_REST + 17 / speed
+        self.assertEqual(at(end + 0.1), name[-12:]); self.assertEqual(at(end + d.SCROLL_END - 0.1), name[-12:])   # and rests at the end
+        self.assertEqual(at(end + d.SCROLL_END + 0.1), name[:12])                                   # then starts over
+        moving = lambda lane, now: d.scroll(name, 12, lane, now=now) not in (name[:12], name[-12:])
+        self.assertEqual(len({d.SCROLL_LANES[l] for l in ("title", "artist", "why", "list")}), 4)   # each line has its own pace and turn
+        self.assertTrue(moving("title", d.SCROLL_REST + 1) and not moving("artist", d.SCROLL_REST + 1))   # they do not all move together
 
     def test_an_artist_starts_that_artists_radio_station(self):
         d.spotify = lambda method, path, *a, **k: {"devices": []}

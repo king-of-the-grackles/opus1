@@ -1263,13 +1263,22 @@ def gradient(text):
 DIM, BOLD, OFF = "\x1b[2m", "\x1b[1m", "\x1b[0m"
 
 
-def scroll(text, width, now=None):
-    """Text that fits is shown as it is. Longer text slides past, two characters a second, and comes round again."""
+SCROLL_REST, SCROLL_END = 7.0, 2.5  # a long line rests this long at its start, and this long once its end is in view
+# Each line that can scroll has its own pace (characters a second) and its own place in the turn-taking (seconds
+# after the others), so the lines move one after another and not all at once.
+SCROLL_LANES = {"title": (5, 0.0), "artist": (4, 3.0), "why": (3, 6.0), "list": (3.5, 9.0), "progress": (6, 0.0)}
+
+
+def scroll(text, width, lane="title", now=None):
+    """Text that fits is shown as it is. Longer text rests at its start, slides until its end is in view, rests
+    there, then goes back to the start and waits for its next turn."""
     if len(text) <= width:
         return text
-    loop = text + "   ·   "
-    at = int((time.time() if now is None else now) * 2) % len(loop)
-    return (loop * 2)[at:at + width]
+    speed, turn = SCROLL_LANES[lane]
+    travel = len(text) - width
+    period = SCROLL_REST + travel / speed + SCROLL_END
+    at = ((time.time() if now is None else now) - turn) % period
+    return text[(shift := max(0, min(travel, int((at - SCROLL_REST) * speed)))):shift + width]
 
 
 READ_HOLD, READ_SPEED = 1.5, 7  # a long message waits this many seconds, then slides this many characters a second
@@ -1398,7 +1407,7 @@ def track_lines(tracks, current, focus, width, count, active=True):
     chosen = focus if focus is not None else max(0, current - 1)
     start = max(0, min(chosen - count // 2, len(items) - count))
     count_text = f"{current}/{len(items)}" if current else f"{len(items)}"
-    title = scroll(tracks["source"], max(6, width - len(count_text) - 2)) if tracks.get("source") else "TRACKS"
+    title = scroll(tracks["source"], max(6, width - len(count_text) - 2), "list") if tracks.get("source") else "TRACKS"
     out = [(rgb(AMBER, title) if active else DIM + title + OFF) + DIM + "  " + count_text + OFF]
     for i in range(start, min(len(items), start + count)):
         t = items[i]
@@ -1439,14 +1448,14 @@ def frame(snap, cursor, cols, rows, note="", chat=None, results=None, art=None, 
     lines = [logo(now["state"] == "PLAYING") + " " + badge + (" " + DIM + tag + OFF if tag else "") + gap + shown_right, ""]
     if now["title"]:
         heart = "  ♥" if now.get("liked") else ""
-        lines.append(BOLD + scroll(now["title"], w - len(heart)) + OFF + rgb(AMBER, heart))  # too long for the line: it slides
-        lines.append(DIM + scroll(" · ".join(x for x in (now["artist"], now["album"]) if x), w) + OFF)
+        lines.append(BOLD + scroll(now["title"], w - len(heart), "title") + OFF + rgb(AMBER, heart))  # too long for the line: it slides
+        lines.append(DIM + scroll(" · ".join(x for x in (now["artist"], now["album"]) if x), w, "artist") + OFF)
     else:
         lines.append(DIM + "Nothing playing" + OFF)
         lines.append(DIM + clip("Press / and ask for a playlist, album or song", w) + OFF)
     source = (tracks or {}).get("source")
-    about = [rgb(AMBER, scroll(source, max(8, w - 16)))] if source and not (tracks["items"] and w >= 60) else []  # else it heads the track list
-    about += [rgb(AMBER, "↳ " + scroll(now["why"], max(8, w - 20)))] if now.get("why") else []  # why this pick is here; slides if too long
+    about = [rgb(AMBER, scroll(source, max(8, w - 16), "list"))] if source and not (tracks["items"] and w >= 60) else []  # else it heads the track list
+    about += [rgb(AMBER, "↳ " + scroll(now["why"], max(8, w - 20), "why"))] if now.get("why") else []  # why this pick is here; slides if too long
     about += [rgb(GREEN, "shuffle on") if now["shuffle"] else DIM + "shuffle off" + OFF] if now.get("queue") else []
     lines.append((DIM + "  ·  " + OFF).join(about))
     if now["duration"]:
@@ -1480,7 +1489,7 @@ def frame(snap, cursor, cols, rows, note="", chat=None, results=None, art=None, 
         lines.append(rgb(AMBER, "chat › ") + chat[-(w - 8):] + rgb(GREEN, "▏"))
     else:
         # A message too long for the line slides past once (or keeps coming round, for progress that stays up).
-        lines.append(rgb(AMBER, read_once(note, w, note_since) if note_since is not None else scroll(note, w)) if note else "")
+        lines.append(rgb(AMBER, read_once(note, w, note_since) if note_since is not None else scroll(note, w, "progress")) if note else "")
     lines = lines[: max(1, rows)]
     if side:  # one piece of `art` per row: the cover's cells, or a jump over the place where the picture sits
         lines = [(art["rows"][i] if i < len(art["rows"]) else " " * art["cols"]) + "  " + line for i, line in enumerate(lines)]
