@@ -1,0 +1,544 @@
+"""opus1 against stand-in speakers. Run: python3 -m unittest discover tests"""
+import html, importlib.machinery, importlib.util, os, re, shutil, tempfile, threading, unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "opus1")
+_loader = importlib.machinery.SourceFileLoader("opus1", SRC)
+_spec = importlib.util.spec_from_loader("opus1", _loader)
+d = importlib.util.module_from_spec(_spec); _loader.exec_module(d)
+d.ANY_PORT = True
+
+DIDL = ('<DIDL-Lite><item><res>x-sonos-spotify:spotify:track:0123456789abcdef?sid=12</res><dc:title>Rock &amp; Roll</dc:title>'
+        '<dc:creator>The Band</dc:creator><upnp:album>Live</upnp:album></item></DIDL-Lite>')
+
+
+class Speaker:
+    """One fake speaker: answers the actions opus1 uses and records what it was told."""
+
+    def __init__(self, house, uuid, name, volume):
+        self.house, self.uuid, self.name, self.volume, self.calls = house, uuid, name, volume, []
+        me = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                action = self.headers["SOAPACTION"].strip('"').split("#")[1]
+                args = {k: html.unescape(v) for k, v in re.findall(r"<(\w+)>([^<]*)</\1>", body)}
+                me.calls.append((action, args))
+                if (action == "Next" and me.house.refuse_next) or action == me.house.refuse:
+                    out, code = "<errorCode>711</errorCode>", 500
+                else:
+                    out, code = me.reply(action, args), 200
+                data = f"<s:Envelope><s:Body>{out}</s:Body></s:Envelope>".encode()
+                self.send_response(code); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+
+        self.server = HTTPServer(("127.0.0.1", 0), H)
+        self.host = f"127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=lambda: self.server.serve_forever(0.02), daemon=True).start()
+
+    def reply(self, action, args):
+        if action == "GetZoneGroupState":
+            return f"<ZoneGroupState>{html.escape(self.house.state())}</ZoneGroupState>"
+        if action == "GetPositionInfo":
+            return f"<TrackDuration>0:03:00</TrackDuration><TrackMetaData>{html.escape(DIDL)}</TrackMetaData><TrackURI>x-sonos-vli:1,spotify:x</TrackURI><RelTime>0:01:30</RelTime><Track>2</Track>"
+        if action == "GetTransportSettings":
+            return "<PlayMode>NORMAL</PlayMode>"
+        if action == "GetMediaInfo":
+            return "<NrTracks>3</NrTracks><CurrentURI>x-rincon-queue:RINCON_A#0</CurrentURI>"
+        if action == "Browse":
+            items = "".join(f'<item id="Q:0/{i}"><res duration="0:03:00">x-sonos-spotify:{"first" if i == 1 else i}?sid=12&amp;sn=2</res><dc:title>{html.escape(t)}</dc:title><dc:creator>The Band</dc:creator></item>' for i, t in enumerate(["One", "Two & Three", "Four"], 1))
+            return f"<Result>{html.escape(items)}</Result><NumberReturned>3</NumberReturned><TotalMatches>3</TotalMatches><UpdateID>7</UpdateID>"
+        if action == "GetTransportInfo":
+            return "<CurrentTransportState>PLAYING</CurrentTransportState>"
+        if action == "GetVolume":
+            return f"<CurrentVolume>{self.volume}</CurrentVolume>"
+        if action == "AddURIToQueue":
+            return "<FirstTrackNumberEnqueued>4</FirstTrackNumberEnqueued>"
+        if action == "SetVolume":
+            self.volume = int(args["DesiredVolume"])
+        return ""
+
+
+class House:
+    def __init__(self):
+        self.refuse_next, self.refuse = False, None
+        self.office, self.dining, self.hidden = Speaker(self, "RINCON_A", "Office", 10), Speaker(self, "RINCON_B", "Dining Room", 20), Speaker(self, "RINCON_C", "Office", 0)
+
+    def state(self):
+        def member(s, extra=""):
+            return f'<ZoneGroupMember UUID="{s.uuid}" Location="http://{s.host}/xml/device_description.xml" ZoneName="{s.name}"{extra}/>'
+        hidden = member(self.hidden, ' Invisible="1"')
+        return (f'<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_A" ID="a:1">{member(self.office)}{hidden}</ZoneGroup>'
+                f'<ZoneGroup Coordinator="RINCON_B" ID="b:1">{member(self.dining)}</ZoneGroup></ZoneGroups></ZoneGroupState>')
+
+    def close(self):
+        for s in (self.office, self.dining, self.hidden):
+            s.server.shutdown(); s.server.server_close()
+
+
+class Opus1(unittest.TestCase):
+    def setUp(self):
+        self.house = House()
+        self.addCleanup(self.house.close)
+        os.environ["OPUS1_ICONS"] = "off"; self.addCleanup(os.environ.pop, "OPUS1_ICONS", None)   # plain symbols unless a test asks
+        # The tool's saved speaker list must point at the stand-ins, never at real speakers.
+        tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, tmp)
+        real = d.STATE; d.STATE = tmp; self.addCleanup(setattr, d, "STATE", real)
+        d.scan = lambda: []
+        d.remember_hosts([self.house.office.host])
+        for name in ("spotify_search", "start_music", "keyring_get", "keyring_set", "spotify"):
+            self.addCleanup(setattr, d, name, getattr(d, name))
+        d.keyring_get = lambda: {}
+        d.keyring_set = lambda data: None
+        d.spotify = lambda *a, **k: self.fail("a test reached Spotify")
+        self.snap = d.snapshot("RINCON_A", d.topology(self.house.office.host))
+        self.rooms = [m["name"] for m in self.snap["rooms"]]
+
+    def test_reads_rooms_groups_and_track(self):
+        self.assertEqual(self.rooms, ["Dining Room", "Office"])          # the hidden speaker is left out
+        self.assertEqual([m["volume"] for m in self.snap["rooms"]], [20, 10])
+        now = self.snap["active"]["now"]
+        self.assertEqual((now["title"], now["artist"], now["album"]), ("Rock & Roll", "The Band", "Live"))
+        self.assertEqual((now["state"], now["position"], now["duration"], now["spotify"]), ("PLAYING", 90, 180, True))
+
+    def test_adding_a_room_points_it_at_the_group_lead(self):
+        anchor, note = d.act(self.snap, "toggle-room", self.rooms.index("Dining Room"))
+        self.assertEqual(self.house.dining.calls[-1], ("SetAVTransportURI", {"InstanceID": "0", "CurrentURI": "x-rincon:RINCON_A", "CurrentURIMetaData": ""}))
+        self.assertEqual((anchor, note), ("RINCON_A", "Dining Room added"))
+
+    def test_the_last_room_cannot_be_removed(self):
+        before = len(self.house.office.calls)
+        _, note = d.act(self.snap, "toggle-room", self.rooms.index("Office"))
+        self.assertEqual(len(self.house.office.calls), before)
+        self.assertIn("only room", note)
+
+    def test_removing_the_lead_room_follows_the_rest_of_the_group(self):
+        self.snap["active"]["members"].append(next(m for m in self.snap["rooms"] if m["name"] == "Dining Room"))
+        anchor, _ = d.act(self.snap, "toggle-room", self.rooms.index("Office"))
+        self.assertEqual(self.house.office.calls[-1][0], "BecomeCoordinatorOfStandaloneGroup")
+        self.assertEqual(anchor, "RINCON_B")
+
+    def test_play_pause_skip_and_volume(self):
+        d.act(self.snap, "toggle-play", 0)
+        self.assertEqual(self.house.office.calls[-1][0], "Pause")        # it was playing
+        d.act(self.snap, "louder", self.rooms.index("Dining Room"))
+        self.assertEqual(self.house.dining.volume, 22)
+        self.house.dining.volume = 100; self.snap["rooms"][0]["volume"] = 100
+        d.act(self.snap, "louder", 0)
+        self.assertEqual(self.house.dining.volume, 100)                  # never above 100
+        self.house.refuse_next = True
+        with self.assertRaises(d.SonosError):
+            d.act(self.snap, "next", 0)
+
+    def test_only_local_speaker_addresses_are_accepted(self):
+        d.ANY_PORT = False
+        self.addCleanup(setattr, d, "ANY_PORT", True)
+        self.assertTrue(d.speaker_host("10.0.0.80:1400"))
+        for bad in ("10.0.0.80:22", "8.8.8.8:1400", "evil.example:1400", "10.0.0.80", "user@10.0.0.80:1400", "999.0.0.1:1400", ""):
+            self.assertFalse(d.speaker_host(bad), bad)
+        self.assertEqual(d.topology(self.house.office.host), [])         # stand-ins are not on port 1400
+
+    def test_control_characters_from_a_speaker_are_dropped(self):
+        self.assertEqual(d.clean("a\x1b[2Jb\x07\x9bc"), "a[2Jbc")
+        self.house.dining.name = "Dining&#27;[31m Room"
+        names = [m["name"] for g in d.topology(self.house.office.host) for m in g["members"]]
+        self.assertIn("Dining[31m Room", names)
+
+    def test_a_request_can_only_use_the_allowed_actions(self):
+        reply = ('Sure: {"say": "Done\\u001b[2J", "actions": [{"do": "add", "room": "dining room"}, {"do": "volume", "room": "Office", "level": 95},'
+                 ' {"do": "volume", "room": "Garage", "level": 5}, {"do": "shell", "cmd": "x"}, {"do": "volume", "room": "Office", "level": "loud"}, "junk", {"do": "pause"}]}')
+        say, todo = d.plan(self.snap, reply)
+        self.assertEqual(say, "Done[2J")                                 # control characters dropped
+        self.assertEqual(d.show_plan(todo), f"add Dining Room; volume Office to {d.ASK_MAX_VOLUME}; pause")
+        self.assertEqual(d.plan(self.snap, "no json here"), ("I did not understand that.", []))
+        self.assertEqual(d.plan(self.snap, '{"say": "hi", "actions": "pause"}')[1], [])
+
+    def test_a_request_is_carried_out_on_the_speakers(self):
+        _, todo = d.plan(self.snap, '{"say": "ok", "actions": [{"do": "pause"}, {"do": "volume", "room": "Office", "level": 14}, {"do": "add", "room": "Dining Room"}, {"do": "remove", "room": "Office"}]}')
+        anchor = d.carry_out(self.snap, todo)
+        self.assertIn("SetAVTransportURI", [c[0] for c in self.house.dining.calls])
+        self.assertIn("BecomeCoordinatorOfStandaloneGroup", [c[0] for c in self.house.office.calls])
+        self.assertEqual(self.house.office.volume, 14)
+        self.assertEqual(anchor, "RINCON_B")                             # the lead room left: follow the music
+        self.assertIn("Pause", [c[0] for s in (self.house.office, self.house.dining) for c in s.calls])
+
+    def test_the_last_room_is_never_removed_by_a_request(self):
+        _, todo = d.plan(self.snap, '{"say": "ok", "actions": [{"do": "remove", "room": "Office"}]}')
+        d.carry_out(self.snap, todo)
+        self.assertNotIn("BecomeCoordinatorOfStandaloneGroup", [c[0] for c in self.house.office.calls])
+
+    def music(self):
+        """Spotify stood in for: nothing in these tests reaches Spotify or the keyring."""
+        calls = []
+        d.spotify_search = lambda q, kind="playlist": [{"kind": kind, "uri": f"spotify:{kind}:1", "name": "Late Jazz", "by": "Spotify"}, {"kind": kind, "uri": f"spotify:{kind}:2", "name": "Jazz Vibes", "by": ""}]
+        d.start_music = lambda snap, item: calls.append(item["uri"])
+        d.keyring_get = lambda: {}
+        mine = [{"kind": "playlist", "uri": "spotify:playlist:dw", "name": "Discover Weekly", "by": "Spotify"}]
+        return {"playlists": mine, "results": []}, calls
+
+    def test_music_requests_need_spotify_to_be_connected(self):
+        reply = '{"say": "ok", "actions": [{"do": "search", "query": "jazz", "play": true}, {"do": "playlist", "name": "Discover Weekly"}]}'
+        self.assertEqual(d.plan(self.snap, reply)[1], [])
+
+    def test_a_playlist_of_mine_is_started_by_name(self):
+        music, calls = self.music()
+        _, todo = d.plan(self.snap, '{"say": "ok", "actions": [{"do": "playlist", "name": "discover weekly"}, {"do": "playlist", "name": "Not Mine"}]}', music)
+        self.assertEqual(d.show_plan(todo), 'start playlist "Discover Weekly"')
+        d.carry_out(self.snap, todo, music)
+        self.assertEqual(calls, ["spotify:playlist:dw"])
+        self.assertEqual(music["said"], "Playing Discover Weekly · Spotify")
+
+    def test_a_search_shows_matches_and_a_pick_starts_one(self):
+        music, calls = self.music()
+        _, todo = d.plan(self.snap, '{"say": "Here", "actions": [{"do": "search", "query": "mellow jazz", "kind": "nonsense", "play": false}]}', music)
+        self.assertEqual(d.show_plan(todo), 'search playlist "mellow jazz"')
+        d.carry_out(self.snap, todo, music)
+        self.assertEqual((calls, [r["name"] for r in music["results"]]), ([], ["Late Jazz", "Jazz Vibes"]))
+        shown = "\n".join(d.frame(self.snap, 0, 62, 16, "", None, music["results"]))
+        self.assertNotIn("Dining Room", shown)                           # matches take the place of the room list
+        self.assertIn("Jazz Vibes", shown)
+        _, todo = d.plan(self.snap, '{"say": "ok", "actions": [{"do": "start", "pick": 2}, {"do": "start", "pick": 9}]}', music)
+        d.carry_out(self.snap, todo, music)
+        self.assertEqual((calls, music["results"]), (["spotify:playlist:2"], []))
+
+    def test_a_search_with_play_starts_the_best_match(self):
+        music, calls = self.music()
+        _, todo = d.plan(self.snap, '{"say": "ok", "actions": [{"do": "search", "query": "kind of blue", "kind": "album", "play": true}]}', music)
+        d.carry_out(self.snap, todo, music)
+        self.assertEqual(calls, ["spotify:album:1"])
+
+    def test_only_real_spotify_links_are_kept(self):
+        self.assertIsNone(d.entry("playlist", {"uri": "spotify:track:abc", "name": "x"}))
+        self.assertIsNone(d.entry("playlist", {"uri": "http://evil/x", "name": "x"}))
+        e = d.entry("track", {"uri": "spotify:track:abc123", "name": "So\x1b[2J What", "artists": [{"name": "Miles Davis"}]})
+        self.assertEqual((e["name"], e["by"]), ("So[2J What", "Miles Davis"))
+
+    def test_music_goes_straight_to_the_speakers_when_spotify_cannot_see_them(self):
+        d.spotify = lambda method, path, *a, **k: {"devices": [{"id": "x", "name": "Some Laptop", "is_restricted": False}]}
+        item = {"kind": "playlist", "uri": "spotify:playlist:abc", "name": "Mix", "by": ""}
+        d.start_music(self.snap, item)
+        calls = dict(self.house.office.calls[-6:])
+        self.assertEqual([c[0] for c in self.house.office.calls[-6:]], ["AddURIToQueue", "SetAVTransportURI", "Seek", "Play", "RemoveTrackRangeFromQueue", "Browse"])
+        self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:first?sid=12&sn=2"), "Mix")   # the player remembers what it started
+        self.assertEqual((calls["Seek"]["Target"], calls["RemoveTrackRangeFromQueue"]["NumberOfTracks"]), ("4", "3"))   # old tracks go only after the new ones play
+        self.assertEqual(calls["AddURIToQueue"]["EnqueuedURI"], "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3aabc")
+        self.assertIn("SA_RINCON3079_X_#Svc3079-0-Token", calls["AddURIToQueue"]["EnqueuedURIMetaData"])
+        self.assertEqual(calls["SetAVTransportURI"]["CurrentURI"], "x-rincon-queue:RINCON_A#0")
+        self.house.refuse = "AddURIToQueue"; before = len(self.house.office.calls)
+        with self.assertRaises(d.SonosError):                           # a refusal leaves the queue and the music alone
+            d.start_music(self.snap, item)
+        self.assertEqual({c[0] for c in self.house.office.calls[before:]}, {"AddURIToQueue"})
+
+    def test_music_uses_spotify_when_it_can_see_the_room(self):
+        sent = []
+        def fake(method, path, params=None, body=None):
+            sent.append((method, path, params, body))
+            return {"devices": [{"id": "dev1", "name": "Office + 1", "is_restricted": False}]} if method == "GET" else {}
+        d.spotify = fake
+        before = len(self.house.office.calls)
+        d.start_music(self.snap, {"kind": "track", "uri": "spotify:track:abc", "name": "T", "by": ""})
+        self.assertEqual(sent[-1], ("PUT", "/me/player/play", {"device_id": "dev1"}, {"uris": ["spotify:track:abc"]}))
+        self.assertEqual(len(self.house.office.calls), before)
+
+    def test_cover_addresses_are_limited_to_spotify_and_the_speaker(self):
+        host = self.house.office.host
+        self.assertEqual(d.art_address(host, "https://i.scdn.co/image/ab67616d0000b273"), "https://i.scdn.co/image/ab67616d0000b273")
+        self.assertEqual(d.art_address(host, "/getaa?s=1&u=x-sonos-spotify%3a1"), f"http://{host}/getaa?s=1&u=x-sonos-spotify%3a1")
+        for bad in ("http://i.scdn.co/image/x", "https://evil.example/image/x", "https://i.scdn.co/image/../x", "file:///etc/passwd", "/other?x", ""):
+            self.assertEqual(d.art_address(host, bad), "", bad)
+
+    def test_the_cover_sits_left_of_the_text_and_still_fits(self):
+        art = {"cols": 30, "rows": ["#" * 30] * 15}
+        for cols in (30 + 2 + d.ART_TEXT_MIN, 103):
+            lines = d.frame(self.snap, 0, cols, 15, "", None, None, art)
+            self.assertEqual(len(lines), 15)                             # the window is filled top to bottom
+            self.assertTrue(all(line.startswith(" " + "#" * 30 + "  ") for line in lines))
+            for line in lines:
+                self.assertLessEqual(d.visible(line), cols)
+        narrow = d.frame(self.snap, 0, 30 + 1 + d.ART_TEXT_MIN, 15, "", None, None, art)
+        self.assertNotIn("#", "".join(narrow))                           # too narrow: no cover, text as before
+
+    def test_the_track_list_shows_beside_the_rooms(self):
+        now = self.snap["active"]["now"]
+        self.assertEqual((now["queue"], now["track"], now["tracks"], now["shuffle"]), (True, 2, 3, False))
+        update, items = d.queue_tracks(self.house.office.host)
+        self.assertEqual((update, [i["title"] for i in items]), ("x-sonos-spotify:first?sid=12&sn=2", ["One", "Two & Three", "Four"]))
+        tracks = {"items": items, "source": "Road Mix"}
+        text = "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", line) for line in d.frame(self.snap, 0, 103, 15, tracks=tracks, focus=2))
+        self.assertIn("Road Mix  2/3", "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", line) for line in d.frame(self.snap, 0, 103, 15, tracks=tracks)))
+        for want in ("shuffle off", "TRACKS  2/3", "Two & Three · The Band", "›   3 Four", "Dining Room"):
+            self.assertIn(want, text)
+        for cols in (60, 80, 103, 160):
+            for line in d.frame(self.snap, 0, cols, 15, tracks=tracks):
+                self.assertLessEqual(d.visible(line), cols)
+
+    def test_shuffle_is_switched_on_the_lead_speaker(self):
+        _, note = d.act(self.snap, "shuffle", 0)
+        self.assertEqual((self.house.office.calls[-1], note), (("SetPlayMode", {"InstanceID": "0", "NewPlayMode": "SHUFFLE_NOREPEAT"}), "Shuffle on"))
+        self.snap["active"]["now"]["queue"] = False                      # a session run by the Spotify app
+        with self.assertRaises(d.SonosError):
+            d.act(self.snap, "shuffle", 0)
+        _, todo = d.plan(self.snap, '{"say": "ok", "actions": [{"do": "shuffle", "on": true}, {"do": "shuffle", "on": "yes"}]}')
+        self.assertEqual(d.show_plan(todo), "shuffle on")
+
+    def test_the_source_name_is_kept_only_while_the_queue_is_unchanged(self):
+        d.remember_source({"host": self.house.office.host, "uuid": "RINCON_A"}, {"name": "Road Mix", "kind": "playlist"})
+        first = "x-sonos-spotify:first?sid=12&sn=2"
+        self.assertEqual(d.source_name("RINCON_A", first), "Road Mix")
+        self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:other"), "")   # something else is in the queue now
+        self.assertEqual(d.source_name("RINCON_B", first), "")
+
+    def test_a_long_name_scrolls_and_a_short_one_stays_put(self):
+        self.assertEqual(d.scroll("Road Mix", 20, now=5), "Road Mix")
+        name = "Songs for the long drive home"
+        seen = [d.scroll(name, 12, now=t / 2) for t in range(len(name) + 7)]
+        self.assertEqual(seen[0], name[:12])
+        self.assertEqual(seen[2], name[2:14])                            # two characters a second
+        self.assertTrue(all(len(x) == 12 for x in seen))
+        self.assertIn(name[-9:] + "   ", seen)                           # the end comes into view, then it starts again
+        self.assertEqual(d.scroll(name, 12, now=(len(name) + 7) / 2), seen[0])
+
+    def test_an_artist_starts_that_artists_radio_station(self):
+        d.spotify = lambda method, path, *a, **k: {"devices": []}
+        with self.assertRaises(d.SonosError):                           # the account numbers are not known yet
+            d.start_music(self.snap, {"kind": "artist", "uri": "spotify:artist:abc", "name": "Miles Davis", "by": ""})
+        d.remember_spotify_account("12", "2")
+        d.start_music(self.snap, {"kind": "artist", "uri": "spotify:artist:abc", "name": "Miles Davis", "by": ""})
+        sent = dict(self.house.office.calls[-2:])
+        self.assertEqual(sent["SetAVTransportURI"]["CurrentURI"], "x-sonosapi-radio:spotify%3aartistRadio%3aabc?sid=12&flags=8300&sn=2")
+        self.assertIn("<dc:title>Miles Davis Radio</dc:title>", sent["SetAVTransportURI"]["CurrentURIMetaData"])
+        self.assertIn("SA_RINCON3079_X_#Svc3079-0-Token", sent["SetAVTransportURI"]["CurrentURIMetaData"])
+        self.assertIn("Play", sent)
+
+    def test_a_station_name_is_shown_without_a_track_list(self):
+        self.snap["active"]["now"].update(queue=False, station="Miles Davis Radio")
+        text = "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", line) for line in d.frame(self.snap, 0, 103, 15, tracks={"items": [], "source": "Miles Davis Radio"}))
+        self.assertIn("Miles Davis Radio", text)
+        self.assertNotIn("shuffle o", text)                              # no shuffle state for a station
+
+    def test_the_title_bar_shows_the_app_then_the_source_and_the_state(self):
+        os.environ["OPUS1_ICONS"] = "on"; self.addCleanup(os.environ.pop, "OPUS1_ICONS", None)
+        plain = lambda cols: re.sub(r"\x1b\[[0-9;]*m", "", d.frame(self.snap, 0, cols, 15)[0])
+        self.assertEqual(plain(103)[8:20], " OPUS1  v1.0")
+        self.assertTrue(plain(103).rstrip().endswith("\uf1bc Spotify    \uf04b Playing"))
+        os.environ["OPUS1_ICONS"] = "off"                           # no icon font: a dot stands in for the logo
+        self.assertTrue(plain(103).rstrip().endswith("● Spotify    ▶ Playing"))
+        now = self.snap["active"]["now"]
+        now.update(state="PAUSED_PLAYBACK", spotify=False, title="TV audio")
+        self.assertTrue(plain(103).rstrip().endswith("● TV    ǁ Paused"))
+        now.update(state="STOPPED", title="")
+        self.assertTrue(plain(103).rstrip().endswith("OPUS1  v1.0" + " " * 74 + "■ Stopped"[0:0]) or plain(103).rstrip().endswith("■ Stopped"))
+        self.assertNotIn("●", plain(103))                                # nothing playing: no source shown
+        now.update(state="PLAYING", spotify=True, title="x")
+        for cols in (34, 50, 62, 103):
+            self.assertLessEqual(len(plain(cols)), cols)
+        self.assertNotIn("v1.0", plain(40))                              # the version goes first when space is short
+
+    def test_the_wave_rolls_while_playing_and_freezes_where_it_is_on_pause(self):
+        plain = lambda text: re.sub(r"\x1b\[[0-9;]*m", "", text)
+        d._wave.update(phase=0.0, at=None)
+        first = plain(d.logo(True, now=100.0))
+        self.assertEqual((first, len(first)), ("⣤⠶⠛⠶⣤⠶", d.LOGO_WIDTH))
+        rolled = plain(d.logo(True, now=100.5))                          # half a second: three steps on
+        self.assertEqual(rolled, "⠶⣤⠶⠛⠶⣤")
+        frozen = [plain(d.logo(False, now=100.5 + n)) for n in range(1, 6)]
+        self.assertEqual(set(frozen), {rolled})                          # paused: it stays exactly there
+        self.assertEqual(plain(d.logo(True, now=106.0)), "⠛⠶⣤⠶⠛⠶")       # and carries on from that point, three steps later
+
+    def test_liking_the_song_that_is_playing(self):
+        sent = []
+        def fake(method, path, params=None, body=None):
+            sent.append((method, path, params))
+            return [True] if method == "GET" else {}
+        d.spotify = fake
+        self.assertEqual(self.snap["active"]["now"]["track_id"], "0123456789abcdef")
+        _, todo = d.plan(self.snap, '{"say": "Liked", "actions": [{"do": "like"}]}')
+        music = {}
+        d.carry_out(self.snap, todo, music)
+        self.assertEqual(sent[-1], ("PUT", "/me/library", {"uris": "spotify:track:0123456789abcdef"}))
+        self.assertEqual(music["likes"], {"0123456789abcdef": True})
+        d.spotify_like("0123456789abcdef", on=False)
+        self.assertEqual(sent[-1][0], "DELETE")
+        self.assertTrue(d.spotify_liked("0123456789abcdef"))
+        with self.assertRaises(d.SonosError):                           # TV sound or a radio stream has no song to like
+            d.spotify_like("")
+        self.snap["active"]["now"]["liked"] = True
+        self.assertIn("♥", d.frame(self.snap, 0, 103, 15)[2])
+        def refused(*a, **k):
+            raise d.SonosError("Spotify said no: Insufficient client scope")
+        d.spotify = refused
+        with self.assertRaisesRegex(d.SonosError, "spotify-login"):
+            d.spotify_like("0123456789abcdef")
+
+    def test_a_message_shows_under_the_keys_not_in_place_of_them(self):
+        plain = lambda lines: [re.sub(r"\x1b\[[0-9;]*m", "", x) for x in lines]
+        quiet = plain(d.frame(self.snap, 0, 103, 15))
+        self.assertEqual((len(quiet), quiet[-1].strip()), (15, ""))
+        self.assertIn("space - ǁ pause", " ".join(quiet[-3:]))
+        told = plain(d.frame(self.snap, 0, 103, 15, "Shuffle on"))
+        self.assertIn("space - ǁ pause", " ".join(told[-3:])); self.assertEqual(told[-1].strip(), "Shuffle on")
+        typing = plain(d.frame(self.snap, 0, 103, 15, "", "play some ja"))
+        self.assertIn("space - ǁ pause", " ".join(typing[-3:])); self.assertEqual(typing[-1].strip(), "chat › play some ja▏")
+
+    def test_a_refused_skip_says_why(self):
+        self.house.refuse = "Previous"
+        now = self.snap["active"]["now"]
+        now.update(queue=False, station="Outkast Radio")
+        with self.assertRaisesRegex(d.SonosError, "only skip forward"):
+            d.act(self.snap, "previous", 0)
+        now.update(queue=True, station="", track=1)
+        with self.assertRaisesRegex(d.SonosError, "first track"):
+            d.act(self.snap, "previous", 0)
+        self.house.refuse = None
+        d.act(self.snap, "previous", 0)
+        self.assertEqual(self.house.office.calls[-1][0], "Previous")
+
+    def test_a_discovery_set_keeps_only_real_songs_that_are_not_in_the_source(self):
+        for name in ("discovery_picks", "save_playlist"):
+            self.addCleanup(setattr, d, name, getattr(d, name))
+        d.discovery_picks = lambda name, songs: ("Band: deep cuts", [
+            {"title": "One", "artist": "The Band", "why": "already in the list"},
+            {"title": "Deep Cut", "artist": "The Band", "why": "deep cut from Live"},
+            {"title": "Side Song (Remastered)", "artist": "Side Project", "why": "The Band side project"},
+            {"title": "Made Up", "artist": "Nobody", "why": "does not exist"},
+            {"title": "Wrong Artist", "artist": "The Band", "why": "a cover by someone else"}] + [
+            {"title": f"Extra {i}", "artist": "Guest", "why": "The Band guests"} for i in range(4)])
+        catalogue = {"deep cut": ("Deep Cut", "The Band"), "side song": ("Side Song", "Side Project, The Band"), "wrong artist": ("Wrong Artist", "Tribute Act")}
+        catalogue.update({f"extra {i}": (f"Extra {i} - 2014 Remaster", "Guest") for i in range(4)})
+        def fake(method, path, params=None, body=None):
+            key = d.plain_words(params["q"].split("track:")[1].split(" artist:")[0])
+            hit = catalogue.get(key)
+            return {"tracks": {"items": [{"uri": "spotify:track:" + key.replace(" ", "") + "0123456789", "name": hit[0], "artists": [{"name": n} for n in hit[1].split(", ")]}] if hit else []}}
+        d.spotify = fake
+        saved = []; d.save_playlist = lambda name, source, songs: saved.append((name, source, len(songs)))
+        said = []
+        result = d.discover(self.snap, None, said.append)
+        self.assertEqual([t["name"] for t in result["songs"]], ["Deep Cut", "Side Song"] + [f"Extra {i} - 2014 Remaster" for i in range(4)])
+        self.assertEqual((result["name"], result["source"], result["saved"]), ("Band: deep cuts", "what is playing", True))
+        self.assertEqual(saved, [("Band: deep cuts", "what is playing", 6)])
+        self.assertTrue(said and "Checking 8 songs" in " ".join(said))        # the song already in the list was dropped first
+        note = d.play_discovery(self.snap, result)
+        self.assertEqual(note, "Playing Band: deep cuts · 6 songs · saved to Spotify")
+        self.assertEqual([c[0] for c in self.house.office.calls].count("AddURIToQueue"), 6)
+        self.assertEqual(d.reasons()[result["songs"][0]["id"]], "deep cut from Live")
+        self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:first?sid=12&sn=2"), "Band: deep cuts")
+
+    def test_a_discovery_request_is_planned_but_run_by_the_caller(self):
+        music = {"playlists": [{"kind": "playlist", "uri": "spotify:playlist:dw", "name": "Road Mix", "by": ""}], "results": []}
+        _, todo = d.plan(self.snap, '{"say": "On it", "actions": [{"do": "discover", "playlist": "road mix"}]}', music)
+        self.assertEqual(d.show_plan(todo), 'build a playlist from "Road Mix"')
+        d.carry_out(self.snap, todo, music)
+        self.assertEqual(music["job"]["item"]["name"], "Road Mix")
+        _, todo = d.plan(self.snap, '{"say": "On it", "actions": [{"do": "discover", "playlist": ""}]}', music)
+        self.assertEqual(d.show_plan(todo), "build a playlist from what is playing")
+        _, todo = d.plan(self.snap, '{"say": "On it", "actions": [{"do": "discover", "seed": "Chris Cornell from Audioslave"}]}', music)
+        self.assertEqual(d.show_plan(todo), 'build a playlist from the request "Chris Cornell from Audioslave"')
+        asked = []
+        self.addCleanup(setattr, d, "discovery_picks", d.discovery_picks); self.addCleanup(setattr, d, "save_playlist", d.save_playlist)
+        d.discovery_picks = lambda name, songs, seed="": (asked.append((name, songs, seed)), ("Cornell: beyond", [{"title": f"Song {i}", "artist": "Soundgarden", "why": "Cornell's first band"} for i in range(6)]))[1]
+        d.spotify = lambda method, path, params=None, body=None: {"tracks": {"items": [{"uri": "spotify:track:" + d.plain_words(params["q"].split("track:")[1].split(" artist:")[0]).replace(" ", "") + "0123456789", "name": params["q"].split("track:")[1].split(" artist:")[0], "artists": [{"name": "Soundgarden"}]}]}}
+        d.save_playlist = lambda *a: "spotify:playlist:x"
+        self.snap["active"]["now"]["queue"] = False                      # nothing suitable is playing: a request in words needs no source
+        result = d.discover(self.snap, None, lambda text: None, todo[0]["seed"])
+        self.assertEqual(asked, [("Chris Cornell from Audioslave", [], "Chris Cornell from Audioslave")])
+        self.assertEqual((result["name"], len(result["songs"]), result["source"]), ("Cornell: beyond", 6, "Chris Cornell from Audioslave"))
+        self.assertEqual(d.plan(self.snap, '{"say": "x", "actions": [{"do": "discover"}]}')[1], [])   # needs Spotify
+
+    def test_a_long_message_slides_to_its_end_once_and_gets_time_for_it(self):
+        import time as clock
+        text = "Playing Chris Cornell: Beyond Audioslave · 25 songs · saved to Spotify as a private playlist"
+        self.assertEqual(d.read_time("Shuffle on", 60), 0.0)
+        need = d.read_time(text, 40)
+        self.assertAlmostEqual(need, d.READ_HOLD + (len(text) - 40) / d.READ_SPEED + 2.0)
+        now = clock.time()
+        self.assertEqual(d.read_once(text, 40, now), text[:40])                       # it holds at the start
+        self.assertEqual(d.read_once(text, 40, now - d.READ_HOLD - 1), text[7:47])    # then slides
+        self.assertEqual(d.read_once(text, 40, now - 600), text[-40:])                # and stops at the end
+        last = re.sub(r"\x1b\[[0-9;]*m", "", d.frame(self.snap, 0, 60, 15, text, note_since=now - 600)[-1])
+        self.assertTrue(text.endswith(last.strip()) and len(last) <= 60)
+
+    def test_the_space_hint_says_what_it_will_do_next(self):
+        os.environ["OPUS1_ICONS"] = "on"; self.addCleanup(os.environ.pop, "OPUS1_ICONS", None)
+        self.assertIn("space - \uf04c pause", re.sub(r"\x1b\[[0-9;]*m", "", " ".join(d.frame(self.snap, 0, 103, 15)[-3:])))   # the icon font's solid pause
+        self.assertTrue(re.sub(r"\x1b\[[0-9;]*m", "", d.frame(self.snap, 0, 103, 15)[0]).rstrip().endswith("\uf04b Playing"))
+        os.environ["OPUS1_ICONS"] = "off"
+        keys = lambda: re.sub(r"\x1b\[[0-9;]*m", "", " ".join(d.frame(self.snap, 0, 103, 15)[-3:]))
+        self.assertIn("space - ǁ pause", keys())                           # music is playing
+        self.snap["active"]["now"]["state"] = "PAUSED_PLAYBACK"
+        self.assertIn("space - ▶ play", keys())
+        self.snap["active"]["now"]["state"] = "STOPPED"
+        self.assertIn("space - ▶ play", keys())
+
+    def test_the_hints_wrap_onto_a_second_line_so_none_is_lost(self):
+        plain = lambda lines: [re.sub(r"\x1b\[[0-9;]*m", "", x) for x in lines]
+        two = plain(d.key_lines(66, True))
+        self.assertEqual(len(two), 2)
+        for word in ("chat", "pause", "skip", "like", "shuffle", "tracks", "room", "add/remove room", "vol", "quit"):
+            self.assertIn(word, " ".join(two), word)
+        self.assertTrue(all(len(x) <= 66 for x in two))
+        self.assertEqual(len(d.key_lines(140, True)), 1)                 # a wide window keeps them on one line
+        tight = plain(d.key_lines(30, True))
+        self.assertTrue(len(tight) == 2 and all(len(x) <= 30 for x in tight) and "chat" in tight[0])
+        full = plain(d.frame(self.snap, 0, 68, 15, "Shuffle on"))
+        self.assertEqual((len(full), full[-1].strip()), (15, "Shuffle on"))
+        self.assertIn("tracks", full[-2]); self.assertIn("chat", full[-3])
+        roomy = plain(d.frame(self.snap, 0, 68, 16))                     # one more row: a blank line separates the lists from the hints
+        self.assertEqual((len(roomy), roomy[-4].strip()), (16, ""))
+        self.assertIn("chat", roomy[-3])
+
+    def test_a_long_reason_for_a_pick_slides_past(self):
+        now = self.snap["active"]["now"]
+        now["why"] = "Cornell sings lead on this track from Slash's 2010 solo album, recorded in Los Angeles"
+        seen = {re.sub(r"\x1b\[[0-9;]*m", "", d.frame(self.snap, 0, 70, 16)[4]) for _ in range(1)}
+        line = seen.pop()
+        self.assertTrue(line.strip().startswith("↳ ") and len(line) <= 70)
+        self.assertNotIn("…", line)                                      # not cut off with dots: it scrolls
+
+    def test_a_pasted_spotify_link_is_played_without_the_model(self):
+        self.assertEqual(d.spotify_link("play https://open.spotify.com/playlist/37i9dQZF1E4abcdefghij?si=xyz"), ("playlist", "37i9dQZF1E4abcdefghij"))
+        self.assertEqual(d.spotify_link("https://open.spotify.com/intl-de/album/0123456789abcdef"), ("album", "0123456789abcdef"))
+        self.assertEqual(d.spotify_link("spotify:track:0123456789abcdef"), ("track", "0123456789abcdef"))
+        for bad in ("https://evil.example/playlist/37i9dQZF1E4abcdefghij", "open.spotify.com/user/someone1234", "play some jazz"):
+            self.assertIsNone(d.spotify_link(bad), bad)
+        for name in ("ask_model", "link_item"):
+            self.addCleanup(setattr, d, name, getattr(d, name))
+        d.ask_model = lambda *a, **k: self.fail("the model was asked")
+        d.link_item = lambda kind, ident: {"kind": kind, "uri": f"spotify:{kind}:{ident}", "name": "Outkast Radio", "by": ""}
+        calls = []; d.start_music = lambda snap, item: calls.append(item["uri"])
+        say, todo = d.understand(self.snap, "https://open.spotify.com/playlist/37i9dQZF1E4abcdefghij")
+        box = {}
+        d.carry_out(self.snap, todo, box)
+        self.assertEqual((say, calls, box["said"]), ("Playing Outkast Radio", ["spotify:playlist:37i9dQZF1E4abcdefghij"], "Playing Outkast Radio"))
+
+    def test_the_model_is_reached_in_one_place_and_named_nowhere_in_messages(self):
+        seen = []
+        self.addCleanup(setattr, d.subprocess, "run", d.subprocess.run)
+        class Out: stdout = '{"is_error": false, "result": "{\\"say\\": \\"ok\\", \\"actions\\": []}"}'
+        d.subprocess.run = lambda cmd, **k: (seen.append(cmd), Out())[1]
+        self.assertEqual(d.understand(self.snap, "pause please"), ("ok", []))
+        self.assertEqual((seen[0][0], seen[0][seen[0].index("--model") + 1], seen[0][seen[0].index("--tools") + 1]), ("claude", d.CHAT_MODEL, ""))
+        said = []
+        self.addCleanup(setattr, d, "discovery_picks", d.discovery_picks)
+        d.discovery_picks = lambda *a, **k: ("x", [])
+        try:
+            d.discover(self.snap, None, said.append, "yacht rock")
+        except d.SonosError as e:
+            said.append(str(e))
+        self.assertTrue(said and not any("claude" in text.lower() for text in said), said)
+
+    def test_tab_moves_to_the_other_group(self):
+        anchor, _ = d.act(self.snap, "next-group", 0)
+        self.assertEqual(anchor, "RINCON_B")
+
+    def test_frame_fits_the_window(self):
+        for cols, rows in ((40, 12), (62, 16), (120, 30)):
+            lines = d.frame(self.snap, 0, cols, rows, "")
+            self.assertLessEqual(len(lines), rows)
+            for line in lines:
+                self.assertLessEqual(len(re.sub(r"\x1b\[[0-9;]*m", "", line)), cols)
+
+
+if __name__ == "__main__":
+    unittest.main()
