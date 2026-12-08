@@ -21,7 +21,7 @@ Requests are read by a language model, which can only choose from the player's o
 reached through the `claude` command with every tool switched off; OPUS1_CHAT_MODEL and OPUS1_PLAYLIST_MODEL pick
 which one. See ask_model to use another.
 
-Standard library only. Optional helpers: ImageMagick (cover art), secret-tool (Spotify sign-in), a Nerd Font (logos).
+The program itself is standard library only. `opus1 doctor` lists what it uses on the computer and how to install it.
 """
 import base64, fcntl, hashlib, html, http.server, ipaddress, json, os, re, select, shutil, signal, socket, struct, termios, secrets, subprocess, sys, threading, time, tty, urllib.error, urllib.parse, urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
@@ -1759,58 +1759,54 @@ def remote():
 def install_hint(package):
     """The command that installs a package on this computer, for the package managers we know."""
     names = {"imagemagick": {"brew": "imagemagick", "pacman": "imagemagick", "apt-get": "imagemagick", "dnf": "ImageMagick", "zypper": "ImageMagick"},
-             "secret-tool": {"pacman": "libsecret", "apt-get": "libsecret-tools", "dnf": "libsecret", "zypper": "libsecret-tools"}}
+             "secret-tool": {"pacman": "libsecret", "apt-get": "libsecret-tools", "dnf": "libsecret", "zypper": "libsecret-tools"},
+             "ghostty": {"brew": "--cask ghostty", "pacman": "ghostty"},
+             "nerd-font": {"brew": "--cask font-jetbrains-mono-nerd-font", "pacman": "ttf-jetbrains-mono-nerd"}}
     forms = {"brew": "brew install {}", "pacman": "sudo pacman -S --needed {}", "apt-get": "sudo apt-get install -y {}",
              "dnf": "sudo dnf install -y {}", "zypper": "sudo zypper install -y {}"}
     for manager, form in forms.items():
         if shutil.which(manager) and manager in names.get(package, {}):
             return form.format(names[package][manager])
-    return f"install {package} with your package manager"
+    return {"ghostty": "install Ghostty: https://ghostty.org/docs/install/binary",
+            "nerd-font": ("mkdir -p ~/.local/share/fonts && cd ~/.local/share/fonts && "
+                          "curl -fLO https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip && "
+                          "unzip -o JetBrainsMono.zip && rm JetBrainsMono.zip && fc-cache -f")}.get(package, f"install {package} with your package manager")
 
 
 def doctor():
-    """Check everything the player uses and say how to get what is missing. Returns 0 when the essentials are there.
-    Each line starts with ok, MISSING (an essential) or optional, so a person or a setup agent can act on it."""
+    """Check everything OPUS1 uses and give the command that fixes each missing thing. Returns 0 when all of it is
+    there. Each line starts with ok or MISSING, so a person or a setup agent can act on it; all of it is needed for
+    the player to look and work as intended."""
     lines, bad = [], 0
 
-    def say(state, what, fix=""):
-        lines.append(f"{state:9} {what}" + (f"\n          -> {fix}" if fix else ""))
+    def say(good, what, fix=""):
+        nonlocal bad
+        bad += not good
+        lines.append(f"{'ok' if good else 'MISSING':8} {what}" + (f"\n         -> {fix}" if fix and not good else ""))
 
-    say("ok" if sys.version_info >= (3, 9) else "MISSING", f"Python {sys.version_info.major}.{sys.version_info.minor} (3.9 or newer is needed)")
-    bad += sys.version_info < (3, 9)
+    say(sys.version_info >= (3, 9), f"Python {sys.version_info.major}.{sys.version_info.minor} (3.9 or newer)")
     try:
         groups = find_groups()
-        say("ok", "Sonos speakers: " + ", ".join(sorted(m["name"] for g in groups for m in g["members"])))
+        say(True, "Sonos speakers: " + ", ".join(sorted(m["name"] for g in groups for m in g["members"])))
     except SonosError:
-        bad += 1
-        say("MISSING", "No Sonos speaker answered on this network",
-            "be on the same network as the speakers; allow outgoing connections to port 1400")
-    term = os.environ.get("TERM", "") + os.environ.get("TERM_PROGRAM", "")
-    pictures = ("ghostty" in term or "kitty" in term) and not os.environ.get("TMUX")
-    if shutil.which("magick"):
-        say("ok", "ImageMagick: cover art " + ("as real pictures" if pictures else "as coloured blocks (run inside Ghostty or kitty for real pictures)"))
-    else:
-        say("optional", "ImageMagick is not installed: no cover art", install_hint("imagemagick"))
+        say(False, "No Sonos speaker answered on this network", "be on the same network as the speakers; allow outgoing connections to port 1400")
+    terminal = next((t for t in ("ghostty", "kitty") if shutil.which(t)), None)
+    say(bool(terminal), f"Terminal: {terminal} (run opus1 inside it; it shows the cover as a real picture)" if terminal
+        else "A terminal that shows pictures (Ghostty or kitty)", install_hint("ghostty"))
+    say(bool(shutil.which("magick")), "ImageMagick (prepares the cover art)", install_hint("imagemagick"))
     try:
         fonts = subprocess.run(["fc-list"], capture_output=True, text=True, timeout=10).stdout.lower()
     except (OSError, subprocess.TimeoutExpired):
         fonts = ""
-    say("ok" if "nerd font" in fonts else "optional", "A Nerd Font is installed: logos and solid play and pause icons" if "nerd font" in fonts
-        else "No Nerd Font found: plain symbols are used for the logos", "" if "nerd font" in fonts else "install one from https://www.nerdfonts.com and set it as the terminal's font")
-    if not shutil.which("secret-tool"):
-        say("optional", "secret-tool is not installed: Spotify cannot be connected (the sign-in is kept in the desktop keyring)", install_hint("secret-tool"))
-    elif spotify_connected():
-        say("ok", "Spotify is connected")
-    else:
-        say("optional", "Spotify is not connected: no search, playlists, likes or playlist building",
-            "create a Spotify developer app (README, \"Connect Spotify\"), then: opus1 spotify-login <client id>")
-    if shutil.which("claude"):
-        say("ok", f"Language model: the claude command (chat: {CHAT_MODEL}, playlists: {PLAYLIST_MODEL})")
-    else:
-        say("optional", "The claude command is not installed: no chat and no playlist building; the keys all still work",
-            "install Claude Code (https://claude.com/claude-code) and sign in, or point ask_model at another model")
+    say("nerd font" in fonts, "A Nerd Font (the Spotify logo and the play and pause icons); set it as the terminal's font",
+        install_hint("nerd-font") + "   then set \"JetBrainsMono Nerd Font\" as the terminal's font")
+    say(bool(shutil.which("secret-tool")), "secret-tool (keeps the Spotify sign-in in the desktop keyring)", install_hint("secret-tool"))
+    say(bool(shutil.which("claude")), f"The claude command (chat: {CHAT_MODEL}, playlist building: {PLAYLIST_MODEL})",
+        "curl -fsSL https://claude.ai/install.sh | bash   then run `claude` once and sign in (https://claude.com/claude-code)")
+    say(bool(shutil.which("secret-tool")) and spotify_connected(), "Spotify is connected",
+        "create a Spotify developer app (README, \"Connect Spotify\"), then: opus1 spotify-login <client id>")
     print("\n".join(lines))
-    print("\nEverything essential is in place." if not bad else "\nFix the lines marked MISSING first.")
+    print("\nEverything is in place. Run: opus1" if not bad else f"\n{bad} thing{'s' if bad != 1 else ''} to fix. Each MISSING line has its command.")
     return 1 if bad else 0
 
 

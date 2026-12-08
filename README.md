@@ -4,11 +4,9 @@ A minimalist music player for the terminal that plays through the Sonos speakers
 
 ![OPUS1 playing in a terminal](docs/screenshot.png)
 
-OPUS1 is one Python file with no packages to install. It finds the Sonos speakers on your network and talks to
-them directly, shows what is playing with its cover, and lets you pick rooms, set volumes, skip, shuffle and like
-songs from the keyboard. Add a
-Spotify sign-in and it can find and start music. Add a language model and you can ask for things in plain words,
-including a playlist built for you:
+OPUS1 finds the Sonos speakers on your network and talks to them directly. It shows what is playing with its cover,
+lets you pick rooms, set volumes, skip, shuffle and like songs from the keyboard, finds and starts music from
+Spotify, and takes requests in plain words, including a playlist built for you:
 
 ```
 / play my road trip playlist
@@ -28,36 +26,35 @@ including a playlist built for you:
   connections (other bands and side projects, deep cuts, guest appearances, bandmates and producers), each with its
   reason shown while it plays. The playlist is saved to your Spotify account as a private playlist.
 
-## What you need
+## Set it up
 
-| | Needed for | Required? |
-|---|---|---|
-| Linux, Python 3.9 or newer | everything | yes |
-| One or more Sonos speakers on the same network as this computer | everything | yes |
-| ImageMagick | cover art | optional |
-| Ghostty or kitty | cover art as a real picture (other terminals get coloured blocks) | optional |
-| A [Nerd Font](https://www.nerdfonts.com) in the terminal | logos and solid play and pause icons | optional |
-| `secret-tool` and a desktop keyring | the Spotify sign-in | optional |
-| A Spotify Premium account and your own Spotify developer app | finding and starting music | optional |
-| The [`claude` command](https://claude.com/claude-code), signed in | chat and playlist building | optional |
+The quickest way is to let an AI coding agent do it. Clone the repository, open it with your agent, and say:
 
-## Install
+> Set up OPUS1 for me. Follow AGENTS.md.
+
+It installs everything OPUS1 uses, creates the Spotify connection with you in a browser, and checks that it all
+works. You only step in where it needs you: your password for installs, signing in, and accepting terms.
 
 ```sh
 git clone https://github.com/king-of-the-grackles/opus1.git
 cd opus1
+```
+
+To do it by hand instead:
+
+```sh
 mkdir -p ~/.local/bin && ln -sf "$PWD/opus1" ~/.local/bin/opus1
 opus1 doctor
 ```
 
-`opus1 doctor` checks everything in the table above and prints the exact command for anything that is missing. Then:
+`opus1 doctor` lists everything OPUS1 uses and prints the exact command for anything that is missing. Run it again
+until every line says `ok`, then start the player in Ghostty or kitty:
 
 ```sh
 opus1
 ```
 
-**Using an AI coding agent?** Point it at [AGENTS.md](AGENTS.md). It can install what is missing and walk you
-through the Spotify steps in a browser, stopping wherever you have to sign in or accept terms yourself.
+OPUS1 runs on Linux with Python 3.9 or newer.
 
 ## Connect Spotify
 

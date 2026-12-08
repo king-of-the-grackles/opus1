@@ -1,7 +1,9 @@
 # Setting up OPUS1: instructions for an AI agent
 
 You are helping a person install and set up OPUS1, a terminal music player for the Sonos speakers on their network.
-Do the steps below in order. Do as much as you can yourself, and stop at the points marked **the person does this**.
+The goal is a complete setup: everything `opus1 doctor` checks is installed and working, so the player looks and
+behaves as it does in the README. Do all of it yourself, in the order below. Only stop where a step is marked
+**the person does this**, or where a ground rule says to ask.
 
 ## Ground rules
 
@@ -9,8 +11,8 @@ Do the steps below in order. Do as much as you can yourself, and stop at the poi
   ask the person to do it.
 - **Never accept terms, agreements or permission screens for the person.** Show them what the page says and let them
   click, or get a clear yes from them for that specific screen first.
-- **Ask before running anything with `sudo`,** and say what it installs. If you cannot enter the sudo password, give
-  the person the exact command to run.
+- **Say what you are about to install before any `sudo` command.** The password prompt is the person's approval:
+  never work around it, and if you cannot type the password, give them the exact command to run.
 - Do not put the Spotify client id, or anything else from their account, in a file in this repository.
 - `opus1 doctor` is the source of truth for what is missing. Run it again after each fix.
 
@@ -23,20 +25,24 @@ opus1 doctor
 
 If `~/.local/bin` is not on the person's `PATH`, tell them and add it to their shell profile if they agree.
 
-## 2. Fix what `doctor` reports
+## 2. Install everything `doctor` reports as MISSING
 
-Each line starts with `ok`, `MISSING` or `optional`, and a missing thing comes with the command that installs it.
+Every line starts with `ok` or `MISSING`, and each `MISSING` line carries the command that fixes it. Install all of
+them; none is optional. Work down the list, run the command, then run `opus1 doctor` again.
 
-- **MISSING lines must be fixed.** "No Sonos speaker answered" means the computer is not on the speakers' network, or
-  a firewall blocks outgoing connections to port 1400.
-- **Optional lines:** install them unless the person says no. They are small and make the player much better:
-  - ImageMagick, for cover art.
-  - `secret-tool` (package `libsecret` or `libsecret-tools`), for the Spotify sign-in.
-  - A Nerd Font, for the logos. Installing a font and setting it in the terminal changes how their terminal looks,
-    so ask first.
-  - The `claude` command, for chat and playlist building. The person signs in to it themselves.
+- **Packages (ImageMagick, secret-tool, Ghostty):** these use the system package manager and need `sudo`. Tell the
+  person what you are about to install, then run it. If you cannot type their password, give them the one command
+  to run and wait.
+- **Nerd Font:** install it, then set it as the font of the terminal OPUS1 will run in (for Ghostty, the line
+  `font-family = "JetBrainsMono Nerd Font"` in `~/.config/ghostty/config`). This changes how their terminal looks,
+  so tell them first.
+- **The `claude` command:** run the installer `doctor` prints. **The person does this:** signing in, by running
+  `claude` once.
+- **No Sonos speaker answered:** the computer is not on the speakers' network, or a firewall blocks outgoing
+  connections to port 1400. This one you cannot install; work it out with the person.
+- **Spotify is connected:** that is step 3.
 
-## 3. Connect Spotify (optional, needs Spotify Premium)
+## 3. Connect Spotify (needs Spotify Premium)
 
 Each person needs their own Spotify developer app. If you can drive a browser, do this with them; if not, give them
 the README section "Connect Spotify" and wait.
@@ -57,7 +63,7 @@ the README section "Connect Spotify" and wait.
    minutes. Set `OPUS1_NO_BROWSER=1` if you want to open the address in a browser you control.
 6. **The person does this:** pressing **Agree** on the Spotify page. It asks to see and control playback, read
    their playlists, read and change their Liked Songs, and create private playlists.
-7. The command prints "Spotify is connected." Run `opus1 doctor` to confirm.
+7. The command prints "Spotify is connected." Run `opus1 doctor`: every line should now say `ok`.
 
 If port 8888 is in use, the command says so; find what is using it and ask the person before stopping it.
 
@@ -70,8 +76,8 @@ opus1 status
 opus1 chat --dry "turn the volume down a little"
 ```
 
-Then tell the person to run `opus1` in a terminal about 100 columns wide and 16 rows tall or larger, and show them
-the keys in the README. Do not start, stop or change their music to test, unless they ask you to: it plays in their
+Then tell the person to run `opus1` in Ghostty or kitty, in a window about 100 columns wide and 16 rows tall or
+larger, and show them the keys in the README. Do not start, stop or change their music to test, unless they ask you to: it plays in their
 home.
 
 ## If something goes wrong
