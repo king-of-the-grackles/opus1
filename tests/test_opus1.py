@@ -601,7 +601,7 @@ class Opus1(unittest.TestCase):
         plain = [re.sub(r"\x1b\[[0-9;]*m", "", x) for x in d.frame(self.snap, 0, 62, 16)]
         self.assertTrue(all(len(x) <= 62 for x in plain))
         self.assertNotIn("…", plain[2] + plain[3])
-        self.assertEqual(len(plain[3].strip()), 60)                      # the line is full: a moving window onto the text
+        self.assertEqual(len(plain[3]), 61)                              # a margin and a full line: a moving window onto the text
 
     def test_tab_moves_to_the_other_group(self):
         anchor, _ = d.act(self.snap, "next-group", 0)
