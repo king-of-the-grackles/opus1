@@ -933,8 +933,13 @@ def understand(snap, request, music=None):
 
 # Actions that change the user's Spotify account are carried out only when the user's own words asked for them. The
 # model also reads song and playlist names, which other people write; this keeps such a name from causing a change.
-ACCOUNT_WORDS = {"like": r"\b(like|love|heart|fav|save|keep|add)", "unlike": r"\b(unlike|un-like|dislike|remove|unsave|take .* out|not like|don'?t like)",
-                 "discover": r"\b(playlist|mix|set|discover|build|create|make|dig|deeper|compile|curate|put together)"}
+# The match is on whole phrases that state the intent, not on loose words: "add", "remove", "set" and "make" also
+# appear in room and volume requests, and "like" also appears in "something like Outkast".
+ACCOUNT_WORDS = {
+    "like": r"^\s*(like|love|heart|favou?rite)\s*[.!]*$|\b(like|love|heart|save|favou?rite)\s+(this|it|that|the\s+(song|track|one)|what'?s\s+playing)\b",
+    "unlike": r"\b(unlike|un-like|dislike|unsave|unheart)\b|\b(do\s*n[o']?t|not)\s+like\s+(this|it|that)\b|\bfrom\s+(my\s+)?liked\b",
+    "discover": r"\b(playlists?|mixtape|discover|discovery|curate|compile)\b|\bdig\s+deeper\b|\b(a|me\s+a|new)\s+(mix|set)\b",
+}
 
 
 def asked_for(action, request):
