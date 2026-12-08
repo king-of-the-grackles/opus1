@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "opus1"
+version = "1.0.0"
+description = "A minimalist music player for the terminal that plays through the Sonos speakers on your network"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["sonos", "spotify", "terminal", "music", "tui"]
+classifiers = [
+    "Environment :: Console",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Players",
+]
+
+[project.urls]
+Homepage = "https://github.com/king-of-the-grackles/opus1"
+
+[project.scripts]
+opus1 = "opus1:cli"
+
+[tool.setuptools]
+py-modules = ["opus1"]

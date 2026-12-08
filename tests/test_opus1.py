@@ -2,7 +2,7 @@
 import html, importlib.machinery, importlib.util, json, os, re, shutil, tempfile, threading, unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "opus1")
+SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "opus1.py")
 _loader = importlib.machinery.SourceFileLoader("opus1", SRC)
 _spec = importlib.util.spec_from_loader("opus1", _loader)
 d = importlib.util.module_from_spec(_spec); _loader.exec_module(d)

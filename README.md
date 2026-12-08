@@ -28,31 +28,32 @@ Spotify, and takes requests in plain words, including a playlist built for you:
 
 ## Set it up
 
-The quickest way is to let an AI coding agent do it. Clone the repository, open it with your agent, and say:
+Install the program:
+
+```sh
+uv tool install git+https://github.com/king-of-the-grackles/opus1
+```
+
+(`pipx install git+https://github.com/king-of-the-grackles/opus1` works the same way.) Then let it tell you what
+else it uses on your computer:
+
+```sh
+opus1 doctor
+```
+
+`opus1 doctor` lists everything and prints the exact command for anything that is missing. Run it again until every
+line says `ok`, then start the player in Ghostty or kitty:
+
+```sh
+opus1
+```
+
+**Or let an AI coding agent do all of it.** Clone the repository, open it with your agent, and say:
 
 > Set up OPUS1 for me. Follow AGENTS.md.
 
 It installs everything OPUS1 uses, creates the Spotify connection with you in a browser, and checks that it all
 works. You only step in where it needs you: your password for installs, signing in, and accepting terms.
-
-```sh
-git clone https://github.com/king-of-the-grackles/opus1.git
-cd opus1
-```
-
-To do it by hand instead:
-
-```sh
-mkdir -p ~/.local/bin && ln -sf "$PWD/opus1" ~/.local/bin/opus1
-opus1 doctor
-```
-
-`opus1 doctor` lists everything OPUS1 uses and prints the exact command for anything that is missing. Run it again
-until every line says `ok`, then start the player in Ghostty or kitty:
-
-```sh
-opus1
-```
 
 OPUS1 runs on Linux with Python 3.9 or newer.
 

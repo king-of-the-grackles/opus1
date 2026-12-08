@@ -18,12 +18,16 @@ behaves as it does in the README. Do all of it yourself, in the order below. Onl
 
 ## 1. Install the player
 
+From the repository's folder, install it as a command. Use whichever of these tools the computer has:
+
 ```sh
-mkdir -p ~/.local/bin && ln -sf "$PWD/opus1" ~/.local/bin/opus1
+uv tool install .        # or: pipx install .
 opus1 doctor
 ```
 
-If `~/.local/bin` is not on the person's `PATH`, tell them and add it to their shell profile if they agree.
+If neither `uv` nor `pipx` is installed, install `uv` (`curl -LsSf https://astral.sh/uv/install.sh | sh`) and try
+again. If `opus1` is not found afterwards, the tool's bin folder (usually `~/.local/bin`) is not on the person's
+`PATH`: tell them, and add it to their shell profile if they agree.
 
 ## 2. Install everything `doctor` reports as MISSING
 
