@@ -656,7 +656,9 @@ play true: that starts the artist's radio station. For a radio based on a song, 
     rock playlist", "make a mix of 90s trip hop". Put the artist, band, genre or mood in "seed", keeping any detail
     the user gave. If instead they want one built from one of their own playlists or from what is playing ("more like
     this playlist but deeper", "dig deeper into this"), leave "seed" empty and set "playlist" (\"\" means what is
-    playing now). Send it alone, with no other action. This is different from "playlist", which starts one that exists.)
+    playing now). Send it alone, with no other action. This is different from "playlist", which starts one that exists.
+    Never ask a question back about a playlist to build, however open the request ("two contrasting genres",
+    "something for a rainy day"): send "discover" with the user's words, and the choices get made when it is built.)
 Prefer the user's own playlist when its name matches. Music starts on the rooms that are playing the music."""
 
 
@@ -929,6 +931,9 @@ def understand(snap, request, music=None):
         item = link_item(*link)
         return f"Playing {item['name']}", [{"do": "start", "item": item}]
     say, actions = plan(snap, ask_chat(snap, request, music), music)
+    if not actions and music is not None and wants_new_playlist(request):
+        # The chat model asked a question back, or sent nothing. A request to build a playlist is always carried out.
+        say, actions = "Building that playlist. It takes a minute or more.", [{"do": "discover", "item": None, "seed": request}]
     kept = [a for a in actions if asked_for(a, request)]
     for a in kept:
         if a["do"] == "discover" and a.get("seed"):
@@ -945,6 +950,11 @@ ACCOUNT_WORDS = {
     "unlike": r"\b(unlike|un-like|dislike|unsave|unheart)\b|\b(do\s*n[o']?t|not)\s+like\s+(this|it|that)\b|\bfrom\s+(my\s+)?liked\b",
     "discover": r"\b(playlists?|mixtape|discover|discovery|curate|compile)\b|\bdig\s+deeper\b|\b(a|me\s+a|new)\s+(mix|set)\b",
 }
+
+
+def wants_new_playlist(request):
+    """True for a plain request to build a playlist: "create a playlist...", "make me a mix of...", "build a set for..."."""
+    return re.search(r"\b(create|make|build|put\s+together|compile|curate|generate)\b.{0,40}\b(playlists?|mix|mixtape|set)\b", request, re.I) is not None
 
 
 def asked_for(action, request):
