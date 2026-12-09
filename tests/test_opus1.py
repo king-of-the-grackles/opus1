@@ -687,6 +687,15 @@ class Opus1(unittest.TestCase):
         self.assertNotIn("…", plain[2] + plain[3])
         self.assertEqual(len(plain[3]), 61)                              # a margin and a full line: a moving window onto the text
 
+    def test_marks_stacked_on_a_letter_are_cut_back_so_text_stays_on_its_line(self):
+        import unicodedata
+        stacked = "Z" + "\u0301\u0302\u0303\u0304\u0305" + "a" + "\u20dd\u0362\u0322\u035c" + "lgo"
+        tamed = d.clean(stacked)
+        self.assertEqual("".join(c for c in tamed if unicodedata.category(c) not in ("Mn", "Me")), "\u0179algo")   # Z keeps one accent, as a single letter
+        self.assertEqual(sum(unicodedata.category(c) in ("Mn", "Me") for c in tamed), 2)   # one mark left on each stacked letter, not five and four
+        self.assertEqual(d.clean("Beyonce\u0301 \u2013 Cafe\u0301"), "Beyoncé – Café")   # ordinary accents survive
+        self.assertEqual(d.clean("a\x1b[2Jb"), "a[2Jb")
+
     def test_tab_moves_to_the_other_group(self):
         anchor, _ = d.act(self.snap, "next-group", 0)
         self.assertEqual(anchor, "RINCON_B")

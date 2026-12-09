@@ -24,7 +24,7 @@ which one. See ask_model to use another.
 
 The program itself is standard library only. `opus1 doctor` lists what it uses on the computer and how to install it.
 """
-import base64, fcntl, hashlib, html, http.server, ipaddress, json, os, re, select, shutil, signal, socket, struct, termios, secrets, subprocess, sys, threading, time, tty, urllib.error, urllib.parse, urllib.request, webbrowser
+import base64, fcntl, hashlib, html, http.server, ipaddress, json, os, re, select, shutil, signal, socket, struct, termios, secrets, subprocess, sys, threading, time, tty, unicodedata, urllib.error, urllib.parse, urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 
 STATE = os.path.expanduser("~/.local/state/opus1")
@@ -48,8 +48,20 @@ ANY_PORT = False  # tests set this: their stand-in speakers listen on other port
 
 
 def clean(text):
-    """Text from a speaker, with control characters removed so it cannot drive the terminal."""
-    return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text)
+    """Text from a speaker or from Spotify, made safe to draw on one line: control characters are removed so it
+    cannot drive the terminal, and marks stacked on a letter are cut back to one, so a title written to spill over
+    the lines above and below it ("zalgo" text) stays on its own line. Ordinary accents are untouched."""
+    text = unicodedata.normalize("NFC", re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text))
+    out, marks = [], 0
+    for ch in text:
+        if unicodedata.category(ch) in ("Mn", "Me"):  # a mark that sits on the letter before it
+            marks += 1
+            if marks > 1:
+                continue
+        else:
+            marks = 0
+        out.append(ch)
+    return "".join(out)
 
 
 def speaker_host(host):
