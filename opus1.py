@@ -692,6 +692,8 @@ Music (Spotify is connected):
 {"do": "start", "pick": <1 to 5>}   (starts one of the last search results, when the user picks one)
 Radio stations: for "radio", "station", "something like <artist>" or just "play <artist>", search with kind "artist" and
 play true: that starts the artist's radio station. For a radio based on a song, use that song's artist.
+{"do": "liked"}   (plays the user's Liked Songs, most recently liked first. Use it for "my liked songs", "my likes",
+    "songs I liked". Liked Songs is never in the playlist list and must not be searched for.)
 {"do": "discover", "seed": "<what to build it from, in the user's own words>", "playlist": "<one of the user's playlists, or \"\">"}
    (builds a NEW playlist, plays it and saves it; it takes a minute or more. Use it whenever the user asks to create,
     make or build a playlist, mix or set: "create a playlist based on Chris Cornell from Audioslave", "build me a yacht
@@ -941,8 +943,35 @@ def play_discovery(snap, result):
             json.dump(why, f)
     except OSError:
         pass
+    if result["saved"] is None:  # music that was never meant to be saved as a playlist, such as Liked Songs
+        return f"Playing {result['name']} · {len(result['songs'])} songs"
     saved = "saved to Spotify" if result["saved"] is True else f"not saved ({result['saved']})"
     return f"Playing {result['name']} · {len(result['songs'])} songs · {saved}"
+
+
+LIKED_LIMIT = 100  # how many Liked Songs are put on the speakers, most recently liked first
+
+
+def liked_songs(tell=lambda text: None):
+    """The user's Liked Songs, most recently liked first, as a set the speakers can play. Liked Songs is not a
+    playlist as far as Spotify's interface for apps goes, so its songs are read and queued one by one."""
+    songs = []
+    while len(songs) < LIKED_LIMIT:
+        try:
+            page = spotify("GET", "/me/tracks", {"limit": 50, "offset": len(songs)})
+        except SonosError as e:
+            raise needs_library(e) from None
+        rows = page.get("items") or []
+        for row in rows:
+            t = entry("track", row.get("track") or row.get("item")) if isinstance(row, dict) else None
+            if t:
+                songs.append(dict(t, why="", id=t["uri"].split(":")[-1]))
+        tell(f"Loading your Liked Songs… {len(songs)}")
+        if len(rows) < 50:
+            break
+    if not songs:
+        raise SonosError("You have no Liked Songs yet. Press l while a song plays to like it.")
+    return {"name": "Liked Songs", "source": "Liked Songs", "songs": songs[:LIKED_LIMIT], "saved": None}
 
 
 def spotify_link(text):
@@ -1039,6 +1068,8 @@ def plan(snap, reply, music=None):
                 actions.append({"do": "start", "item": hits[0]})
         elif do == "start" and isinstance(a.get("pick"), int) and not isinstance(a.get("pick"), bool) and 1 <= a["pick"] <= len(music.get("results", [])):
             actions.append({"do": "start", "item": music["results"][a["pick"] - 1]})
+        elif do == "liked":
+            actions.append({"do": "liked"})
         elif do == "discover":
             want = str(a.get("playlist") or "").lower()
             hits = [p for p in music.get("playlists", []) if p["name"].lower() == want] or [p for p in music.get("playlists", []) if want and want in p["name"].lower()]
@@ -1070,7 +1101,7 @@ def carry_out(snap, actions, music=None):
     moves = [a["do"] for a in actions if a["do"] in ("play", "pause", "next", "previous")]
     tunes = [a for a in actions if a["do"] in ("search", "start")][:1] if music is not None else []
     for a in actions:
-        if a["do"] == "discover" and music is not None:
+        if a["do"] in ("discover", "liked") and music is not None:
             music["job"] = a  # slow: whoever called carries it out (see discover)
     if (moves or tunes) and regrouped:  # the lead speaker may have changed
         time.sleep(0.6)
@@ -1119,6 +1150,8 @@ def show_plan(actions):
             return f"start {a['item']['kind']} \"{a['item']['name']}\""
         if a["do"] == "shuffle":
             return "shuffle " + ("on" if a["on"] else "off")
+        if a["do"] == "liked":
+            return "play your Liked Songs"
         if a["do"] == "discover":
             return "build a playlist from " + (f"\"{a['item']['name']}\"" if a["item"] else f"the request \"{a['seed']}\"" if a.get("seed") else "what is playing")
         return a["do"] + (f" {a['room']['name']}" if "room" in a else "") + (f" to {a['level']}" if "level" in a else "")
@@ -1690,6 +1723,12 @@ def remote():
 
     job = {}  # a discovery set being built: {"text": progress, "done": result, "error": message}
 
+    def play_liked(state):
+        try:  # reading and queueing a hundred songs takes several seconds, so all of it happens beside the main loop
+            job["note"] = play_discovery(state, liked_songs(lambda text: job.__setitem__("text", text)))
+        except SonosError as e:
+            job["error"] = str(e)
+
     def build_set(state, item, seed):
         try:
             job["done"] = discover(state, item, lambda text: job.__setitem__("text", text), seed)
@@ -1757,6 +1796,9 @@ def remote():
                         start = box.pop("job", None)
                         if start and job:
                             note = "A playlist is already being built"
+                        elif start and start["do"] == "liked":
+                            job["text"] = "Loading your Liked Songs…"
+                            threading.Thread(target=play_liked, args=(snap,), daemon=True).start()
                         elif start:
                             job["text"] = "Starting…"
                             threading.Thread(target=build_set, args=(snap, start["item"], start.get("seed", "")), daemon=True).start()
@@ -1765,9 +1807,9 @@ def remote():
                 answer.clear()
                 shown, note_until, fetched = note, time.time() + 20, 0.0
             if job and snap:
-                if "error" in job or "done" in job:
+                if "error" in job or "done" in job or "note" in job:
                     try:
-                        note = job["error"] if "error" in job else play_discovery(snap, job["done"])
+                        note = job["error"] if "error" in job else job["note"] if "note" in job else play_discovery(snap, job["done"])
                         fresh = True
                     except SonosError as e:
                         note = str(e)
@@ -2045,7 +2087,9 @@ def main(argv):
                 music = music if music is not None else {}
                 carry_out(snap, todo, music)
                 print(music.get("said") or say)
-                if music.get("job"):
+                if music.get("job") and music["job"]["do"] == "liked":
+                    print(play_discovery(snap, liked_songs(lambda text: print(text, flush=True))))
+                elif music.get("job"):
                     result = discover(snap, music["job"]["item"], lambda text: print(text, flush=True), music["job"].get("seed", ""))
                     for t in result["songs"]:
                         print(f"  {t['name']} · {t['by']}  ({t['why']})")

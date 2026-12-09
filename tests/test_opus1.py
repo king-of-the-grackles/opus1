@@ -696,6 +696,29 @@ class Opus1(unittest.TestCase):
         self.assertEqual(d.clean("Beyonce\u0301 \u2013 Cafe\u0301"), "Beyoncé – Café")   # ordinary accents survive
         self.assertEqual(d.clean("a\x1b[2Jb"), "a[2Jb")
 
+    def test_liked_songs_are_read_from_the_library_and_played_not_searched_for(self):
+        music = {"playlists": [], "results": []}
+        say, todo = d.plan(self.snap, '{"say": "Playing your Liked Songs", "actions": [{"do": "liked"}]}', music)
+        self.assertEqual(d.show_plan(todo), "play your Liked Songs")
+        self.assertTrue(d.asked_for(todo[0], "Play my Liked Songs playlist"))      # playing them changes nothing in the account
+        d.carry_out(self.snap, todo, music)
+        self.assertEqual(music["job"], {"do": "liked"})
+        pages = []
+        def fake(method, path, params=None, body=None):
+            pages.append((path, params["offset"]))
+            n = 50 if params["offset"] == 0 else 7
+            return {"items": [{"track": {"uri": f"spotify:track:{params['offset'] + i:022d}", "name": f"Song {params['offset'] + i}", "artists": [{"name": "A"}]}} for i in range(n)]}
+        d.spotify = fake
+        said = []
+        result = d.liked_songs(said.append)
+        self.assertEqual((pages, len(result["songs"]), result["songs"][0]["name"], result["saved"]), ([("/me/tracks", 0), ("/me/tracks", 50)], 57, "Song 0", None))
+        self.assertEqual(said[-1], "Loading your Liked Songs… 57")
+        self.assertEqual(d.play_discovery(self.snap, result), "Playing Liked Songs · 57 songs")
+        self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:first?sid=12&sn=2"), "Liked Songs")
+        d.spotify = lambda *a, **k: {"items": []}
+        with self.assertRaisesRegex(d.SonosError, "no Liked Songs"):
+            d.liked_songs()
+
     def test_tab_moves_to_the_other_group(self):
         anchor, _ = d.act(self.snap, "next-group", 0)
         self.assertEqual(anchor, "RINCON_B")
