@@ -1587,6 +1587,7 @@ def remote():
     last_note, note_since = "", 0.0  # the message last seen, and when it appeared
     kept = None  # the cover last shown, kept on screen while the next one loads
     area = "tracks"  # the list the arrow keys work in: the tracks by default, the rooms after pressing r
+    fresh = False  # set when music has just been started from here
     queues, focus = {}, None  # queues: lead room -> {"update", "items", "total", "at"}; focus: cursor in the track list, or None
 
     def cover(key, showing):
@@ -1644,6 +1645,10 @@ def remote():
                     snap = snapshot(anchor)
                     cursor = min(cursor, len(snap["rooms"]) - 1)
                     fetched = time.time()
+                    if fresh:  # music was just started from here: read its track list at once, so its name shows straight away
+                        fresh = False
+                        if snap["active"]["now"].get("queue"):
+                            load_queue(lead_of(snap), snap["active"]["now"]["tracks"])
                 except SonosError as e:  # speakers or network away: say so and look again in 15 seconds
                     note, note_until, fetched = str(e), time.time() + 15, time.time() + 13
             cols, rows = window_size()
@@ -1664,6 +1669,7 @@ def remote():
                     box = music if music is not None else {}  # a pasted link can start music without the Spotify sign-in
                     try:
                         anchor = carry_out(snap, todo, box)
+                        fresh = any(a["do"] in ("start", "search") for a in todo)
                         note = box.pop("said", None) or note
                         start = box.pop("job", None)
                         if start and job:
@@ -1679,6 +1685,7 @@ def remote():
                 if "error" in job or "done" in job:
                     try:
                         note = job["error"] if "error" in job else play_discovery(snap, job["done"])
+                        fresh = True
                     except SonosError as e:
                         note = str(e)
                     job.clear()
@@ -1786,10 +1793,10 @@ def remote():
                     item = music["results"][int(raw) - 1]
                     try:
                         start_music(snap, item)
-                        note, music["results"] = f"Playing {item['name']}" + (" Radio" if item["kind"] == "artist" else ""), []
+                        note, music["results"], fresh = f"Playing {item['name']}" + (" Radio" if item["kind"] == "artist" else ""), [], True
                     except SonosError as e:
                         note = str(e)
-                    note_until, fetched = time.time() + 20, time.time() - 1
+                    note_until, fetched = time.time() + 20, time.time() - 1.5
                     continue
             listed = bool(tracks and tracks["items"])
             if raw == b"r" and snap:  # into the room list
