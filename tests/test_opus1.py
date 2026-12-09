@@ -613,6 +613,15 @@ class Opus1(unittest.TestCase):
         d.subprocess.Popen = lambda cmd, **k: started.append(cmd)
         d.float_on_hyprland = lambda: started.append("float")
         d.shutil.which = lambda name: "/usr/bin/" + name if name in ("ghostty", "opus1") else None
+        self.addCleanup(setattr, d, "MAC", d.MAC); self.addCleanup(setattr, d, "MAC_GHOSTTY", d.MAC_GHOSTTY)
+        d.MAC, d.MAC_GHOSTTY = True, os.path.dirname(__file__)           # on a Mac, Ghostty is an app and is started with `open`
+        d.open_window()
+        self.assertEqual(started[0][:4] + started[0][-3:], ["open", "-na", d.MAC_GHOSTTY, "--args", "-e", "/usr/bin/opus1", "here"])
+        self.assertIn(f"--window-width={d.FIT_COLS + 4}", started[0])
+        d.shutil.which = lambda name: None
+        self.assertTrue(d.can_open_window())                             # no `ghostty` command and no DISPLAY, and it still opens
+        d.shutil.which = lambda name: "/usr/bin/" + name if name in ("ghostty", "opus1") else None
+        d.MAC = False; del started[:]
         d.open_window()
         self.assertEqual(started[0][:3], ["ghostty", f"--window-width={d.FIT_COLS + 4}", f"--window-height={d.FIT_ROWS + 2}"])
         self.assertEqual((started[0][-3:], started[1]), (["-e", "/usr/bin/opus1", "here"], "float"))   # the window runs the player in place

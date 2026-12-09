@@ -92,7 +92,7 @@ uv tool install git+https://github.com/king-of-the-grackles/opus1
 `pipx install git+https://github.com/king-of-the-grackles/opus1` works the same way. If neither tool is installed,
 install `uv` first (`curl -LsSf https://astral.sh/uv/install.sh | sh`). If `opus1` is not found afterwards, the
 tool's bin folder, usually `~/.local/bin`, is not on the person's `PATH`: tell them, and add it to their shell
-profile if they agree. OPUS1 runs on Linux with Python 3.9 or newer.
+profile if they agree. OPUS1 runs on Linux and macOS with Python 3.9 or newer.
 
 **2. Install everything `opus1 doctor` reports as MISSING**
 
@@ -134,7 +134,7 @@ If you can drive a browser, do this with the person; if not, read them these ste
    minutes. Set `OPUS1_NO_BROWSER=1` if you want to open the address in a browser you control.
 6. **The person does this:** pressing **Agree** on the Spotify page. It asks to see and control playback, read
    their playlists, read and change their Liked Songs, and create private playlists.
-7. The command prints "Spotify is connected." The sign-in is kept in the desktop keyring, never in a file;
+7. The command prints "Spotify is connected." The sign-in is kept in the desktop keyring (the Keychain on a Mac), never in a file;
    `opus1 spotify-logout` forgets it.
 
 If port 8888 is in use, the command says so. Find what is using it and ask the person before stopping it.
