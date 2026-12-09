@@ -13,8 +13,6 @@ A minimalist music player for the terminal that plays through the Sonos speakers
 Press `/` and type what you want, the way you would say it. OPUS1 starts the music, moves it between rooms, sets
 the volume and builds the playlist. No menus to learn.
 
-![A request being typed into OPUS1](docs/chat.png)
-
 ```
 / play my road trip playlist
 / add the dining room and turn it down a little
