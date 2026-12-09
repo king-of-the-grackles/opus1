@@ -1200,15 +1200,27 @@ FADE_STEPS = 8
 
 
 def fade_frames(old, new):
-    """The pictures in between two covers, for a cross-fade: a list of PNG paths, oldest-looking first. Empty on any trouble."""
+    """The pictures in between two covers, for a cross-fade, oldest-looking first: a list of PNG data, held in memory
+    so that two fades being prepared at once cannot disturb each other. Empty on any trouble."""
     folder = os.path.dirname(new)
+    stem = os.path.join(folder, f"fade-{os.getpid()}-{threading.get_ident()}")
+    names = [f"{stem}-{i}.png" for i in range(FADE_STEPS + 2)]  # 0 is the old cover and the last is the new one
     try:
-        done = subprocess.run(["magick", *MAGICK_LIMITS, f"png:{old}", f"png:{new}", "-morph", str(FADE_STEPS), f"png:{os.path.join(folder, 'fade-%d.png')}"],
+        done = subprocess.run(["magick", *MAGICK_LIMITS, f"png:{old}", f"png:{new}", "-morph", str(FADE_STEPS), f"png:{stem}-%d.png"],
                               capture_output=True, timeout=20)
+        frames = []
+        for name in names[1:-1]:
+            with open(name, "rb") as f:
+                frames.append(f.read())
+        return frames if done.returncode == 0 else []
     except (OSError, subprocess.TimeoutExpired):
         return []
-    frames = [os.path.join(folder, f"fade-{i}.png") for i in range(1, FADE_STEPS + 1)]  # 0 is the old cover, the last is the new one
-    return frames if done.returncode == 0 and all(os.path.exists(f) for f in frames) else []
+    finally:
+        for name in names:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
 
 
 def art_blocks(path, cols, rows):
@@ -1232,8 +1244,11 @@ def art_image(path):
     so there is never a moment with no picture."""
     _art_slot["n"] = 1 - _art_slot["n"]
     new, old = 7 + _art_slot["n"], 8 - _art_slot["n"]
-    with open(path, "rb") as f:
-        data = base64.b64encode(f.read()).decode()
+    if isinstance(path, bytes):  # a picture already in memory (a step of a fade)
+        data = base64.b64encode(path).decode()
+    else:
+        with open(path, "rb") as f:
+            data = base64.b64encode(f.read()).decode()
     parts = [data[i:i + 4096] for i in range(0, len(data), 4096)]
     out = "\x1b[1;2H"
     for i, part in enumerate(parts):
@@ -1575,10 +1590,19 @@ def remote():
     queues, focus = {}, None  # queues: lead room -> {"update", "items", "total", "at"}; focus: cursor in the track list, or None
 
     def cover(key, showing):
+        """Fetch one cover, and prepare the fade to it from the cover that is showing. Runs beside the main loop."""
         url, wide, high, side = key
-        path = fetch_art(url, side)
-        fade = fade_frames(showing, path) if path and showing and showing != path and mode == "image" else []
-        covers[key] = {"path": path, "blocks": art_blocks(path, wide, high) if path and mode == "blocks" else None, "fade": fade, "from": showing}
+        try:
+            path = fetch_art(url, side)
+            fades = {showing: fade_frames(showing, path)} if path and showing and showing != path and mode == "image" else {}
+            covers[key] = {"path": path, "blocks": art_blocks(path, wide, high) if path and mode == "blocks" else None, "fades": fades,
+                           "failed": None if path else time.time()}
+        except Exception:  # whatever went wrong, never leave this cover marked as "still loading" for good
+            covers[key] = {"path": None, "blocks": None, "fades": {}, "failed": time.time()}
+
+    def fade_from(have, showing):
+        """Prepare a fade to a cover we already hold, from a different cover than last time."""
+        have["fades"][showing] = fade_frames(showing, have["path"])
 
     job = {}  # a discovery set being built: {"text": progress, "done": result, "error": message}
 
@@ -1665,6 +1689,8 @@ def remote():
             geo = art_geometry(cols, rows) if snap and mode != "off" else None
             url = snap["active"]["now"].get("art") if geo else None
             ckey = (url, *geo) if url else None
+            if ckey and covers.get(ckey, {}).get("failed") and time.time() - covers[ckey]["failed"] > 30:
+                del covers[ckey]  # the fetch failed a while ago: try again
             if ckey and ckey not in covers:
                 covers[ckey] = {}  # being fetched
                 threading.Thread(target=cover, args=(ckey, placed[0] if placed else None), daemon=True).start()
@@ -1674,16 +1700,21 @@ def remote():
                 art = {"cols": geo[0], "rows": have["blocks"]}
             elif mode == "image" and have.get("path"):
                 art, picture = {"cols": geo[0], "rows": [f"\x1b[{geo[0]}C"] * geo[1]}, (have["path"], cols, rows)
-            if url and have == {} and kept and kept["geo"] == geo:
-                art, picture = kept["art"], kept["picture"]  # the new cover is still loading: keep the last one up
+            waiting = url and have == {}  # the new cover is still loading
+            if picture and placed and picture != placed and picture[1:] == placed[1:] and placed[0] not in have["fades"]:
+                have["fades"][placed[0]] = None  # we hold this cover already, but not the fade from the one showing
+                threading.Thread(target=fade_from, args=(have, placed[0]), daemon=True).start()
+            if picture and placed and picture != placed and have["fades"].get(placed[0], []) is None:
+                waiting = True  # the fade is being prepared
+            if waiting and kept and kept["geo"] == geo:
+                art, picture = kept["art"], kept["picture"]  # keep the last cover up until the next one is ready
             elif art:
                 kept = {"geo": geo, "art": art, "picture": picture}
             if picture != placed:  # the cover changed, went away, or the window changed size
                 if picture and placed and picture[1:] == placed[1:]:
-                    if have.get("from") == placed[0]:  # cross-fade from the cover that is showing
-                        for step in have.get("fade") or []:
-                            sys.stdout.write(art_image(step)); sys.stdout.flush()
-                            time.sleep(0.05)
+                    for step in have.get("fades", {}).get(placed[0]) or []:  # cross-fade from the cover that is showing
+                        sys.stdout.write(art_image(step)); sys.stdout.flush()
+                        time.sleep(0.05)
                     sys.stdout.write(art_image(picture[0]))  # same place and size: the new picture replaces the old one directly
                 else:
                     sys.stdout.write(ART_CLEAR + "\x1b[2J" + (art_image(picture[0]) if picture else ""))
@@ -1704,7 +1735,10 @@ def remote():
                     now["why"] = why_cache.get(tid, "") if now.get("queue") else ""
                 lead = next((m for m in group["members"] if m["uuid"] == group["coordinator"]), group["members"][0])
                 q = queues.get(lead["uuid"])
-                if now.get("queue") and (q is None or (q.get("at") and (q["total"] != now["tracks"] or time.time() - q["at"] > 60))):
+                listed_title = q["items"][now["track"] - 1]["title"] if q and q.get("items") and 0 < now["track"] <= len(q["items"]) else None
+                changed = q is not None and q.get("at") and (q["total"] != now["tracks"] or (listed_title is not None and listed_title != now["title"]
+                                                                                             and time.time() - q["at"] > 3))
+                if now.get("queue") and (q is None or changed or (q.get("at") and time.time() - q["at"] > 60)):
                     queues[lead["uuid"]] = dict(q or {"update": "", "items": []}, total=now["tracks"], at=0)  # at 0: being loaded
                     threading.Thread(target=load_queue, args=(lead, now["tracks"]), daemon=True).start()
                     q = queues[lead["uuid"]]
