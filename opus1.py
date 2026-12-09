@@ -155,7 +155,7 @@ def seconds(stamp):
 SHUFFLE_FLIP = {"NORMAL": "SHUFFLE_NOREPEAT", "SHUFFLE_NOREPEAT": "NORMAL", "REPEAT_ALL": "SHUFFLE", "SHUFFLE": "REPEAT_ALL",
                 "REPEAT_ONE": "SHUFFLE_REPEAT_ONE", "SHUFFLE_REPEAT_ONE": "REPEAT_ONE"}
 NOTHING = {"state": "STOPPED", "title": "", "artist": "", "album": "", "position": 0, "duration": 0, "spotify": False, "art": "",
-           "mode": "NORMAL", "shuffle": False, "queue": False, "track": 0, "tracks": 0, "station": "", "track_id": ""}
+           "mode": "NORMAL", "shuffle": False, "queue": False, "track": 0, "tracks": 0, "station": "", "track_id": "", "unsure": ""}
 
 
 _account = {}
@@ -273,8 +273,9 @@ def now_playing(host):
     try:
         mode = soap(host, "AVTransport", "GetTransportSettings", InstanceID=0).get("PlayMode", "NORMAL")
         media = soap(host, "AVTransport", "GetMediaInfo", InstanceID=0)
-    except SonosError:
-        mode, media = "NORMAL", {}
+        unsure = ""
+    except SonosError:  # the speaker was too busy to say (it happens while it loads a long list)
+        mode, media, unsure = "NORMAL", {}, "source"
     number = lambda text: int(text) if str(text).isdigit() else 0
     station = ""
     if media.get("CurrentURI", "").startswith("x-sonosapi-radio:"):  # a radio station: the speaker knows its name
@@ -301,7 +302,7 @@ def now_playing(host):
             "art": art_address(host, tag("upnp:albumArtURI")),
             "mode": mode if mode in SHUFFLE_FLIP else "NORMAL", "shuffle": mode.startswith("SHUFFLE"),
             "queue": media.get("CurrentURI", "").startswith("x-rincon-queue:"),  # false for a session run by the Spotify app
-            "track": number(info.get("Track")), "tracks": number(media.get("NrTracks")), "station": station,
+            "track": number(info.get("Track")), "tracks": number(media.get("NrTracks")), "station": station, "unsure": unsure,
             "track_id": (re.search(r"spotify(?:%3a|:)track(?:%3a|:)([A-Za-z0-9]{10,40})", uri + " " + meta, re.I) or [None, ""])[1]}
 
 
@@ -376,7 +377,7 @@ def snapshot(anchor=None, groups=None):
         try:
             return now_playing(by_uuid.get(g["coordinator"], g["members"][0])["host"])
         except SonosError:
-            return dict(NOTHING, at=time.time())
+            return dict(NOTHING, at=time.time(), unsure="all")
 
     with ThreadPoolExecutor(8) as ex:
         for g, n in zip(groups, ex.map(lead, groups)):
@@ -1759,6 +1760,23 @@ def remote():
     last_note, note_since = "", 0.0  # the message last seen, and when it appeared
     kept = None  # the cover last shown, kept on screen while the next one loads
     area = "tracks"  # the list the arrow keys work in: the tracks by default, the rooms after pressing r
+    last_good = {}  # lead room -> the last complete answer about what it is playing
+    watch = {"snap": None, "error": None, "serial": 0, "anchor": None, "wake": threading.Event()}  # filled by the watcher below
+    taken = 0  # the last answer from the watcher that this loop has taken in
+
+    def watcher():
+        """Ask the speakers for their state every two seconds, or at once when woken. Runs beside the main loop."""
+        while True:
+            try:
+                watch["snap"], watch["error"] = snapshot(watch["anchor"]), None
+            except SonosError as e:
+                watch["error"] = str(e)
+            except Exception:  # never let one odd answer stop the watching
+                pass
+            watch["serial"] += 1
+            watch["wake"].wait(15 if watch["error"] else 2)
+            watch["wake"].clear()
+
     fresh = False  # set when music has just been started from here
     queues, focus = {}, None  # queues: lead room -> {"update", "items", "total", "at"}; focus: cursor in the track list, or None
 
@@ -1801,8 +1819,9 @@ def remote():
         try:
             update, items = queue_tracks(lead["host"])
             queues[lead["uuid"]] = {"update": update, "items": items, "total": total, "at": time.time()}
-        except SonosError:
-            queues[lead["uuid"]] = {"update": "", "items": [], "total": total, "at": time.time()}
+        except SonosError:  # the speaker did not answer: keep the list we have and try again later
+            old = queues.get(lead["uuid"]) or {}
+            queues[lead["uuid"]] = {"update": old.get("update", ""), "items": old.get("items", []), "total": total, "at": time.time()}
 
     def think(request, state):
         try:
@@ -1817,18 +1836,32 @@ def remote():
     try:
         tty.setcbreak(fd)
         sys.stdout.write("\x1b[?1049h\x1b[?25l")
+        threading.Thread(target=watcher, daemon=True).start()
         while True:
-            if time.time() - fetched > 2 and not pending:  # keys still waiting are handled before asking the speakers again
-                try:
-                    snap = snapshot(anchor)
+            # The speakers are asked for their state beside this loop, so a slow or busy speaker never freezes the keys
+            # or the display. Here we only ask for a fresh look when one is due, and take in whatever has arrived.
+            watch["anchor"] = anchor
+            if time.time() - fetched > 2:
+                watch["wake"].set()
+                fetched = time.time()
+            if watch["serial"] != taken:
+                taken = watch["serial"]
+                if watch["error"]:  # speakers or network away: say so; the watcher looks again in 15 seconds
+                    note, note_until = watch["error"], time.time() + 15
+                elif watch["snap"]:
+                    snap = watch["snap"]
                     cursor = min(cursor, len(snap["rooms"]) - 1)
-                    fetched = time.time()
+                    seen, lead_id = snap["active"]["now"], snap["active"]["coordinator"]
+                    if seen.get("unsure") == "all" and lead_id in last_good:
+                        snap["active"]["now"] = dict(last_good[lead_id])  # one unanswered question: keep showing what we knew
+                    elif seen.get("unsure") == "source" and lead_id in last_good:
+                        seen.update({k: last_good[lead_id][k] for k in ("queue", "tracks", "mode", "shuffle", "station")})
+                    elif not seen.get("unsure"):
+                        last_good[lead_id] = dict(seen)
                     if fresh:  # music was just started from here: read its track list at once, so its name shows straight away
                         fresh = False
                         if snap["active"]["now"].get("queue"):
-                            load_queue(lead_of(snap), snap["active"]["now"]["tracks"])
-                except SonosError as e:  # speakers or network away: say so and look again in 15 seconds
-                    note, note_until, fetched = str(e), time.time() + 15, time.time() + 13
+                            threading.Thread(target=load_queue, args=(lead_of(snap), snap["active"]["now"]["tracks"]), daemon=True).start()
             cols, rows = window_size()
             if note != last_note:  # a new message: give a long one time to slide past before it goes
                 last_note, note_since = note, time.time()
@@ -1925,8 +1958,9 @@ def remote():
                 lead = next((m for m in group["members"] if m["uuid"] == group["coordinator"]), group["members"][0])
                 q = queues.get(lead["uuid"])
                 listed_title = q["items"][now["track"] - 1]["title"] if q and q.get("items") and 0 < now["track"] <= len(q["items"]) else None
-                changed = q is not None and q.get("at") and (q["total"] != now["tracks"] or (listed_title is not None and listed_title != now["title"]
-                                                                                             and time.time() - q["at"] > 3))
+                age = time.time() - q["at"] if q and q.get("at") else 0
+                changed = q is not None and q.get("at") and ((q["total"] != now["tracks"] and age > (30 if now["tracks"] > 300 else 8))  # a list still growing: look now and then
+                                                             or (listed_title is not None and listed_title != now["title"] and age > 3))
                 if now.get("queue") and (q is None or changed or (q.get("at") and time.time() - q["at"] > 60)):
                     queues[lead["uuid"]] = dict(q or {"update": "", "items": []}, total=now["tracks"], at=0)  # at 0: being loaded
                     threading.Thread(target=load_queue, args=(lead, now["tracks"]), daemon=True).start()
