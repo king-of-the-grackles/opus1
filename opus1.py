@@ -376,17 +376,40 @@ SPOTIFY_SCOPES = ("user-read-playback-state user-modify-playback-state playlist-
 KINDS = ("playlist", "album", "track", "artist")
 
 
+MAC = sys.platform == "darwin"
+
+
+def keyring_tool():
+    """The command that keeps the sign-in: the login Keychain on a Mac, the desktop keyring on Linux."""
+    return "security" if MAC else "secret-tool"
+
+
 def keyring_get():
     """The Spotify sign-in, kept in the desktop keyring (never in a file): client id and tokens."""
     try:
-        out = subprocess.run(["secret-tool", "lookup", "service", "opus1", "account", "spotify"], capture_output=True, text=True, timeout=10)
-        data = json.loads(out.stdout) if out.stdout.strip() else {}
+        if MAC:  # the Keychain holds it as base64, which needs no quoting on the way in
+            out = subprocess.run(["security", "find-generic-password", "-a", "spotify", "-s", "opus1", "-w"], capture_output=True, text=True, timeout=10)
+            text = base64.b64decode(out.stdout.strip()).decode() if out.returncode == 0 and out.stdout.strip() else ""
+        else:
+            text = subprocess.run(["secret-tool", "lookup", "service", "opus1", "account", "spotify"], capture_output=True, text=True, timeout=10).stdout
+        data = json.loads(text) if text.strip() else {}
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
 
 
 def keyring_set(data):
+    if MAC:
+        if not data:
+            subprocess.run(["security", "delete-generic-password", "-a", "spotify", "-s", "opus1"], capture_output=True, timeout=10)
+            return
+        # Given on standard input, not as an argument, so the tokens never show in the list of running programs.
+        packed = base64.b64encode(json.dumps(data).encode()).decode()
+        subprocess.run(["security", "-i"], input=f'add-generic-password -U -a spotify -s opus1 -l "opus1 Spotify sign-in" -w {packed}\n',
+                       text=True, capture_output=True, timeout=10)
+        if keyring_get() != data:
+            raise SonosError("could not save the Spotify sign-in in the Keychain")
+        return
     if not data:
         subprocess.run(["secret-tool", "clear", "service", "opus1", "account", "spotify"], timeout=10)
         return
@@ -1099,9 +1122,19 @@ def window_size():
     return (cols, rows) if os.environ.get("OPUS1_FILL") == "1" else (min(cols, FIT_COLS), min(rows, FIT_ROWS))
 
 
+MAC_GHOSTTY = "/Applications/Ghostty.app"
+
+
+def terminal_found():
+    """The picture-showing terminal installed here: "ghostty", "kitty" or None. On a Mac, Ghostty is an app, not a command."""
+    if shutil.which("ghostty") or (MAC and os.path.isdir(MAC_GHOSTTY)):
+        return "ghostty"
+    return "kitty" if shutil.which("kitty") else None
+
+
 def can_open_window():
     """True when running `opus1` should open its own window: there is a desktop, and Ghostty or kitty is installed."""
-    return bool((os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")) and (shutil.which("ghostty") or shutil.which("kitty")))
+    return bool((MAC or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")) and terminal_found())
 
 
 def open_window():
@@ -1109,9 +1142,13 @@ def open_window():
     little more than the player draws, to leave room for the terminal's own padding."""
     me = [shutil.which("opus1") or os.path.abspath(sys.argv[0]), "here"]
     wide, high = FIT_COLS + 4, FIT_ROWS + 2
-    if shutil.which("ghostty"):
+    found = terminal_found()
+    if found == "ghostty" and MAC and os.path.isdir(MAC_GHOSTTY):  # a Mac app is started with `open`; its own copy quits with the player
+        cmd = ["open", "-na", MAC_GHOSTTY, "--args", f"--window-width={wide}", f"--window-height={high}", "--title=OPUS1", "--background-opacity=1",
+               "--window-save-state=never", "--quit-after-last-window-closed=true", "--confirm-close-surface=false", "-e", *me]
+    elif found == "ghostty":
         cmd = ["ghostty", f"--window-width={wide}", f"--window-height={high}", "--title=OPUS1", "--class=opus1.window", "--background-opacity=1", "-e", *me]  # opaque: the cover and text stay readable
-    elif shutil.which("kitty"):
+    elif found == "kitty":
         cmd = ["kitty", "-o", f"initial_window_width={wide}c", "-o", f"initial_window_height={high}c", "-o", "remember_window_size=no",
                "--title", "OPUS1", "--class", "opus1.window", *me]
     else:
@@ -1922,7 +1959,7 @@ def doctor():
         say(True, "Sonos speakers: " + ", ".join(sorted(m["name"] for g in groups for m in g["members"])))
     except SonosError:
         say(False, "No Sonos speaker answered on this network", "be on the same network as the speakers; allow outgoing connections to port 1400")
-    terminal = next((t for t in ("ghostty", "kitty") if shutil.which(t)), None)
+    terminal = terminal_found()
     say(bool(terminal), f"Terminal: {terminal} (run opus1 inside it; it shows the cover as a real picture)" if terminal
         else "A terminal that shows pictures (Ghostty or kitty)", install_hint("ghostty"))
     say(bool(shutil.which("magick")), "ImageMagick (prepares the cover art)", install_hint("imagemagick"))
@@ -1932,10 +1969,10 @@ def doctor():
         fonts = ""
     say("nerd font" in fonts, "A Nerd Font (the Spotify logo and the play and pause icons); set it as the terminal's font",
         install_hint("nerd-font") + "   then set \"JetBrainsMono Nerd Font\" as the terminal's font")
-    say(bool(shutil.which("secret-tool")), "secret-tool (keeps the Spotify sign-in in the desktop keyring)", install_hint("secret-tool"))
+    say(bool(shutil.which(keyring_tool())), "The Keychain (keeps the Spotify sign-in)" if MAC else "secret-tool (keeps the Spotify sign-in in the desktop keyring)", install_hint("secret-tool"))
     say(bool(shutil.which("claude")), f"The claude command (chat: {CHAT_MODEL}, playlist building: {PLAYLIST_MODEL})",
         "curl -fsSL https://claude.ai/install.sh | bash   then run `claude` once and sign in (https://claude.com/claude-code)")
-    say(bool(shutil.which("secret-tool")) and spotify_connected(), "Spotify is connected",
+    say(bool(shutil.which(keyring_tool())) and spotify_connected(), "Spotify is connected",
         "create a Spotify developer app (README, \"Connect Spotify\"), then: opus1 spotify-login <client id>")
     print("\n".join(lines))
     print("\nEverything is in place. Run: opus1" if not bad else f"\n{bad} thing{'s' if bad != 1 else ''} to fix. Each MISSING line has its command.")
