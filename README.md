@@ -4,7 +4,7 @@
 
 A minimalist music player for the terminal that plays through the Sonos speakers on your network.
 
-![OPUS1 playing a playlist, with the cover, the track list and the rooms](docs/player.png)
+![OPUS1 playing a playlist it built, with the cover, the track list and the rooms](docs/player.png)
 
 ## Features
 
@@ -19,14 +19,27 @@ the volume and builds the playlist. No menus to learn.
 / play my road trip playlist
 / add the dining room and turn it down a little
 / create a playlist based on Chris Cornell from Audioslave
+/ create a playlist with contrasting popular 80's genres
 ```
 
 ### Playlists with a point of view
 
-Name an artist and OPUS1 builds a playlist from the real connections around them: the other bands they played in,
-the deep cuts, the guest appearances, the producers and bandmates. Every song shows why it is there while it plays
-(the amber line under the artist), and the playlist is saved to your Spotify account. Genres, moods and eras work
-too.
+Ask for a playlist in your own words and OPUS1 builds it. Name an artist and it works from the real connections
+around them: the other bands they played in, the deep cuts, the guest appearances, the producers and bandmates.
+Name a genre, a mood or an era and it picks what belongs. Every song shows why it is there while it plays (the
+amber line under the artist), and the playlist is saved to your Spotify account.
+
+**1. Ask.**
+
+![A request for a playlist typed into OPUS1](docs/playlist-request.png)
+
+**2. It builds while the music keeps playing.**
+
+![OPUS1 building a playlist, with progress on the bottom line](docs/playlist-building.png)
+
+**3. It plays, with the reason for each song.**
+
+![The finished playlist playing in OPUS1](docs/playlist-built.png)
 
 ### Find anything
 
