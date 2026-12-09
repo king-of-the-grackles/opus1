@@ -552,6 +552,9 @@ class Opus1(unittest.TestCase):
         d.ask_chat = lambda *a, **k: '{"say": "Building", "actions": [{"do": "discover", "seed": "x"}]}'
         self.assertEqual(d.understand(self.snap, "what is playing?", music)[1], [])
         self.assertEqual([a["do"] for a in d.understand(self.snap, "make me a playlist of x", music)[1]], ["discover"])
+        d.ask_chat = lambda *a, **k: '{"say": "Building", "actions": [{"do": "discover", "seed": "Rick Astley hits"}]}'
+        asked = "Create a playlist that combines two contrasting 80s sounds: Rick Astley hits and Bad Brains"
+        self.assertEqual(d.understand(self.snap, asked, music)[1][0]["seed"], asked)   # the whole request, not the model's short version
 
     def test_only_a_stated_intent_allows_an_account_change(self):
         ok = lambda do, text: d.asked_for({"do": do}, text)

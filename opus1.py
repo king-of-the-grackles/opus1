@@ -930,6 +930,9 @@ def understand(snap, request, music=None):
         return f"Playing {item['name']}", [{"do": "start", "item": item}]
     say, actions = plan(snap, ask_chat(snap, request, music), music)
     kept = [a for a in actions if asked_for(a, request)]
+    for a in kept:
+        if a["do"] == "discover" and a.get("seed"):
+            a["seed"] = clean(request).strip()[:300]  # build from the user's own words, not the chat model's summary of them
     return (say if len(kept) == len(actions) else "I only change your Spotify account when you ask for that directly."), kept
 
 
