@@ -300,6 +300,8 @@ class Opus1(unittest.TestCase):
         self.assertEqual(d.source_name("RINCON_A", first), "Road Mix")
         self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:other"), "")   # something else is in the queue now
         self.assertEqual(d.source_name("RINCON_B", first), "")
+        shuffled = [{"title": "Four", "uri": "x-sonos-spotify:4"}, {"title": "One", "uri": first}]
+        self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:4", shuffled), "Road Mix")   # shuffle put another track first: still ours
 
     def test_a_long_line_rests_slides_rests_and_takes_its_turn(self):
         self.assertEqual(d.scroll("Road Mix", 20, "list", now=5), "Road Mix")      # text that fits never moves

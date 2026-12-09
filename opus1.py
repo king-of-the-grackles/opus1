@@ -191,7 +191,8 @@ def queue_tracks(host):
             first = html.unescape((re.search(r"<res[^>]*>([^<]*)</res>", page[0]) or [None, ""])[1])
         for one in page:
             field = lambda name: clean(html.unescape((re.search(rf"<{name}>([^<]*)</{name}>", one) or [None, ""])[1])).strip()
-            items.append({"title": field("dc:title") or "?", "artist": field("dc:creator")})
+            items.append({"title": field("dc:title") or "?", "artist": field("dc:creator"),
+                          "uri": html.unescape((re.search(r"<res[^>]*>([^<]*)</res>", one) or [None, ""])[1])})
         if not page or len(items) >= int(got.get("TotalMatches") or 0):
             break
     return first, items
@@ -223,10 +224,13 @@ def remember_source(lead, item):
         pass
 
 
-def source_name(uuid, first):
-    """The playlist or album in a group's queue, if this player put it there and it still starts with the same track."""
+def source_name(uuid, first, items=None):
+    """The playlist or album in a group's queue, if this player put it there: its first track is still the first, or,
+    when shuffle has reordered the list, is still somewhere in it."""
     src = sources().get(uuid)
-    if isinstance(src, dict) and first and src.get("first") == first and src.get("kind") in ("playlist", "album"):
+    if not (isinstance(src, dict) and src.get("first") and src.get("kind") in ("playlist", "album")):
+        return ""
+    if src["first"] == first or any(t.get("uri") == src["first"] for t in items or []):
         return clean(str(src.get("name", "")))[:80]
     return ""
 
@@ -775,7 +779,7 @@ def discovery_source(snap, item=None):
     first, songs = queue_tracks(lead["host"])
     if not songs:
         raise SonosError("There is nothing in the queue to build from")
-    return source_name(lead["uuid"], first) or "what is playing", songs[:150]
+    return source_name(lead["uuid"], first, songs) or "what is playing", songs[:150]
 
 
 def discovery_picks(name, songs, seed=""):
@@ -1763,7 +1767,7 @@ def remote():
                     threading.Thread(target=load_queue, args=(lead, now["tracks"]), daemon=True).start()
                     q = queues[lead["uuid"]]
                 if now.get("queue") and q and q["items"]:
-                    tracks = {"items": q["items"], "source": source_name(lead["uuid"], q["update"])}
+                    tracks = {"items": q["items"], "source": source_name(lead["uuid"], q["update"], q["items"])}
                 elif now.get("station"):
                     tracks = {"items": [], "source": now["station"]}
             if focus is not None and not (tracks and tracks["items"]):
@@ -1958,7 +1962,7 @@ def main(argv):
             tracks = None
             if now.get("queue"):
                 update, items = queue_tracks(lead["host"])
-                tracks = {"items": items, "source": source_name(lead["uuid"], update)} if items else None
+                tracks = {"items": items, "source": source_name(lead["uuid"], update, items)} if items else None
             elif now.get("station"):
                 tracks = {"items": [], "source": now["station"]}
             print("\n".join(frame(snap, 0, cols, rows, art={"cols": geo[0], "rows": blocks} if blocks else None, tracks=tracks)))
