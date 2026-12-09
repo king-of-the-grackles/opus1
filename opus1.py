@@ -1599,11 +1599,11 @@ def track_lines(tracks, current, focus, width, count, active=True):
     for i in range(start, min(len(items), start + count)):
         t = items[i]
         text = clip(t["title"] + (f" · {t['artist']}" if t["artist"] else ""), max(6, width - 7))
-        mark = rgb(AMBER, "›") if active and i == focus else " "
+        mark = rgb(AMBER, "›") if active and i == chosen else " "  # the pointer: on the chosen track, or on the one playing
         if i == current - 1:
             out.append(f"{mark} " + rgb(GREEN, f"{i + 1:>3} ") + BOLD + text + OFF)
         else:
-            out.append(f"{mark} " + DIM + f"{i + 1:>3} " + OFF + (text if active and i == focus else DIM + text + OFF))
+            out.append(f"{mark} " + DIM + f"{i + 1:>3} " + OFF + (text if active and i == chosen else DIM + text + OFF))
     return out
 
 

@@ -281,6 +281,9 @@ class Opus1(unittest.TestCase):
         for want in ("› ○ Dining Room", "↑↓ - room", "⏎ - add/remove", "t - tracks"):
             self.assertIn(want, in_rooms)
         self.assertNotIn("›   3 Four", in_rooms)
+        following = "\n".join(plain())                                   # in the track list, nothing chosen yet
+        self.assertIn("›   2 Two & Three", following)                    # the pointer sits on the track that is playing
+        self.assertNotIn("›   2 Two & Three", "\n".join(plain(area="rooms")))
         tracks["source"] = ""
         self.assertIn("TRACKS  2/3", "\n".join(plain()))
         tracks["source"] = "Road Mix"
