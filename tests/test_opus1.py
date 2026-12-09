@@ -444,7 +444,12 @@ class Opus1(unittest.TestCase):
         added = [c[1] for c in self.house.office.calls if c[0] == "AddMultipleURIsToQueue"]
         self.assertEqual([a["NumberOfURIs"] for a in added], ["6"])              # one request for all six songs
         self.assertEqual(len(added[0]["EnqueuedURIs"].split(" ")), 6)
-        self.assertEqual(d.reasons()[result["songs"][0]["id"]], "deep cut from Live")
+        self.assertEqual(d.reasons()[result["songs"][0]["id"]], {"why": "deep cut from Live", "set": "Band: deep cuts"})
+        now = self.snap["active"]["now"]
+        now.update(why="deep cut from Live", why_set="Band: deep cuts")
+        line = lambda source: re.sub(r"\x1b\[[0-9;]*m", "", d.frame(self.snap, 0, 103, 16, tracks={"items": [], "source": source})[4])
+        self.assertIn("↳ deep cut from Live", line("Band: deep cuts"))
+        self.assertNotIn("↳", line("Liked Songs"))                       # the same song in other music carries no reason
         self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:first?sid=12&sn=2"), "Band: deep cuts")
 
     def test_a_discovery_request_is_planned_but_run_by_the_caller(self):
@@ -716,7 +721,11 @@ class Opus1(unittest.TestCase):
         said = []
         self.assertEqual(d.play_liked_songs(self.snap, said.append), "Playing Liked Songs · 57 songs")
         self.assertEqual(pages, [("/me/tracks", 0), ("/me/tracks", 50)])
-        self.assertEqual(said, ["Playing Liked Songs · loading the rest: 50 of 57", "Playing Liked Songs · loading the rest: 57 of 57"])
+        self.assertEqual(set(said), {"Playing Liked Songs · 57 songs"})              # the final count from the start; no running tally
+        first = "x-sonos-spotify:first?sid=12&sn=2"
+        self.assertEqual(d.source_total("RINCON_A", first), 57)
+        heading = re.sub(r"\x1b\[[0-9;]*m", "", d.track_lines({"items": [{"title": "Song 0", "artist": "A"}] * 16, "source": "Liked Songs", "total": 57}, 1, None, 40, 4)[0])
+        self.assertEqual(heading, "Liked Songs  1/57")                              # sixteen loaded so far, fifty-seven shown
         calls = [c[0] for c in self.house.office.calls]
         sizes = [c[1]["NumberOfURIs"] for c in self.house.office.calls if c[0] == "AddMultipleURIsToQueue"]
         self.assertEqual(sizes, ["16", "16", "16", "2", "7"])                     # sixteen at a time: the first page, then the rest

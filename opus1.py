@@ -228,7 +228,7 @@ def remember_source(lead, item):
         if not first:
             return
         data = sources()
-        data[lead["uuid"]] = {"name": item["name"], "kind": item["kind"], "first": first}
+        data[lead["uuid"]] = {"name": item["name"], "kind": item["kind"], "first": first, "total": item.get("total")}
         os.makedirs(STATE, mode=0o700, exist_ok=True)
         with open(os.path.join(STATE, "sources.json"), "w") as f:
             json.dump(data, f)
@@ -245,6 +245,14 @@ def source_name(uuid, first, items=None):
     if src["first"] == first or any(t.get("uri") == src["first"] for t in items or []):
         return clean(str(src.get("name", "")))[:80]
     return ""
+
+
+def source_total(uuid, first, items=None):
+    """How many tracks the music this player started will have once all of it is loaded, if it said so; else None.
+    A long list is loaded behind the music, and the count shown should be the final one from the start."""
+    src = sources().get(uuid)
+    total = src.get("total") if isinstance(src, dict) and source_name(uuid, first, items) else None
+    return total if isinstance(total, int) and total > 0 else None
 
 
 def art_address(host, link):
@@ -978,7 +986,7 @@ def play_discovery(snap, result):
     start_from_queue(lead, add)
     remember_source(lead, {"name": result["name"], "kind": "playlist"})
     why = dict(list(reasons().items())[-400:])
-    why.update({t["id"]: t["why"] for t in result["songs"] if t["why"]})
+    why.update({t["id"]: {"why": t["why"], "set": result["name"]} for t in result["songs"] if t["why"]})  # a reason belongs to its playlist
     try:
         with open(os.path.join(STATE, "reasons.json"), "w") as f:
             json.dump(why, f)
@@ -1010,11 +1018,11 @@ def play_liked_songs(snap, tell=lambda text: None):
             raise SonosError("You have no Liked Songs yet. Press l while a song plays to like it.")
         if not loaded:
             start_from_queue(lead, lambda: queue_songs(lead, songs))
-            remember_source(lead, {"name": "Liked Songs", "kind": "playlist"})
+            remember_source(lead, {"name": "Liked Songs", "kind": "playlist", "total": min(total or 0, LIKED_LIMIT) or None})
         elif songs:
             queue_songs(lead, songs)
         loaded += len(rows)
-        tell(f"Playing Liked Songs · loading the rest: {min(loaded, total or loaded)} of {min(total or loaded, LIKED_LIMIT)}")
+        tell(f"Playing Liked Songs · {min(total or loaded, LIKED_LIMIT)} songs")  # the rest loads behind the music
         if len(rows) < 50:
             break
     return f"Playing Liked Songs · {min(loaded, LIKED_LIMIT)} songs"
@@ -1583,7 +1591,8 @@ def track_lines(tracks, current, focus, width, count, active=True):
     items = tracks["items"]
     chosen = focus if focus is not None else max(0, current - 1)
     start = max(0, min(chosen - count // 2, len(items) - count))
-    count_text = f"{current}/{len(items)}" if current else f"{len(items)}"
+    total = max(len(items), tracks.get("total") or 0)  # the final count, even while the rest is still loading
+    count_text = f"{current}/{total}" if current else f"{total}"
     title = scroll(tracks["source"], max(6, width - len(count_text) - 2), "list") if tracks.get("source") else "TRACKS"
     out = [(rgb(AMBER, title) if active else DIM + title + OFF) + DIM + "  " + count_text + OFF]
     for i in range(start, min(len(items), start + count)):
@@ -1632,7 +1641,8 @@ def frame(snap, cursor, cols, rows, note="", chat=None, results=None, art=None, 
         lines.append(DIM + clip("Press / and ask for a playlist, album or song", w) + OFF)
     source = (tracks or {}).get("source")
     about = [rgb(AMBER, scroll(source, max(8, w - 16), "list"))] if source and not (tracks["items"] and w >= 60) else []  # else it heads the track list
-    about += [rgb(AMBER, "↳ " + scroll(now["why"], max(8, w - 20), "why"))] if now.get("why") else []  # why this pick is here; slides if too long
+    # Why this song was picked, shown only while the playlist it was picked for is the one playing.
+    about += [rgb(AMBER, "↳ " + scroll(now["why"], max(8, w - 20), "why"))] if now.get("why") and now.get("why_set", source) == source else []
     about += [rgb(GREEN, "shuffle on") if now["shuffle"] else DIM + "shuffle off" + OFF] if now.get("queue") else []
     lines.append((DIM + "  ·  " + OFF).join(about))
     if now["duration"]:
@@ -1910,7 +1920,8 @@ def remote():
                 if tid:
                     if not why_cache:
                         why_cache.update(reasons() or {"": ""})
-                    now["why"] = why_cache.get(tid, "") if now.get("queue") else ""
+                    kept_why = why_cache.get(tid) if now.get("queue") else None
+                    now["why"], now["why_set"] = (kept_why["why"], kept_why["set"]) if isinstance(kept_why, dict) else ("", "")
                 lead = next((m for m in group["members"] if m["uuid"] == group["coordinator"]), group["members"][0])
                 q = queues.get(lead["uuid"])
                 listed_title = q["items"][now["track"] - 1]["title"] if q and q.get("items") and 0 < now["track"] <= len(q["items"]) else None
@@ -1921,7 +1932,8 @@ def remote():
                     threading.Thread(target=load_queue, args=(lead, now["tracks"]), daemon=True).start()
                     q = queues[lead["uuid"]]
                 if now.get("queue") and q and q["items"]:
-                    tracks = {"items": q["items"], "source": source_name(lead["uuid"], q["update"], q["items"])}
+                    tracks = {"items": q["items"], "source": source_name(lead["uuid"], q["update"], q["items"]),
+                              "total": source_total(lead["uuid"], q["update"], q["items"])}
                 elif now.get("station"):
                     tracks = {"items": [], "source": now["station"]}
             if focus is not None and not (tracks and tracks["items"]):
