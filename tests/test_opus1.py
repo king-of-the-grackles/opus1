@@ -45,7 +45,7 @@ class Speaker:
         if action == "GetPositionInfo":
             return f"<TrackDuration>0:03:00</TrackDuration><TrackMetaData>{html.escape(DIDL)}</TrackMetaData><TrackURI>x-sonos-vli:1,spotify:x</TrackURI><RelTime>0:01:30</RelTime><Track>2</Track>"
         if action == "GetTransportSettings":
-            return "<PlayMode>NORMAL</PlayMode>"
+            return f"<PlayMode>{self.house.play_mode}</PlayMode>"
         if action == "GetMediaInfo":
             return "<NrTracks>3</NrTracks><CurrentURI>x-rincon-queue:RINCON_A#0</CurrentURI>"
         if action == "Browse":
@@ -55,6 +55,8 @@ class Speaker:
             return "<CurrentTransportState>PLAYING</CurrentTransportState>"
         if action == "GetVolume":
             return f"<CurrentVolume>{self.volume}</CurrentVolume>"
+        if action == "AddMultipleURIsToQueue":
+            return f"<FirstTrackNumberEnqueued>4</FirstTrackNumberEnqueued><NumTracksAdded>{args['NumberOfURIs']}</NumTracksAdded>"
         if action == "AddURIToQueue":
             return "<FirstTrackNumberEnqueued>4</FirstTrackNumberEnqueued>"
         if action == "SetVolume":
@@ -64,7 +66,7 @@ class Speaker:
 
 class House:
     def __init__(self):
-        self.refuse_next, self.refuse = False, None
+        self.refuse_next, self.refuse, self.play_mode = False, None, "NORMAL"
         self.office, self.dining, self.hidden = Speaker(self, "RINCON_A", "Office", 10), Speaker(self, "RINCON_B", "Dining Room", 20), Speaker(self, "RINCON_C", "Office", 0)
 
     def state(self):
@@ -230,7 +232,7 @@ class Opus1(unittest.TestCase):
         self.house.refuse = "AddURIToQueue"; before = len(self.house.office.calls)
         with self.assertRaises(d.SonosError):                           # a refusal leaves the queue and the music alone
             d.start_music(self.snap, item)
-        self.assertEqual({c[0] for c in self.house.office.calls[before:]}, {"AddURIToQueue"})
+        self.assertEqual({c[0] for c in self.house.office.calls[before:]}, {"GetTransportSettings", "AddURIToQueue"})
 
     def test_music_uses_spotify_when_it_can_see_the_room(self):
         sent = []
@@ -439,7 +441,9 @@ class Opus1(unittest.TestCase):
         self.assertTrue(said and "Checking 8 songs" in " ".join(said))        # the song already in the list was dropped first
         note = d.play_discovery(self.snap, result)
         self.assertEqual(note, "Playing Band: deep cuts · 6 songs · saved to Spotify")
-        self.assertEqual([c[0] for c in self.house.office.calls].count("AddURIToQueue"), 6)
+        added = [c[1] for c in self.house.office.calls if c[0] == "AddMultipleURIsToQueue"]
+        self.assertEqual([a["NumberOfURIs"] for a in added], ["6"])              # one request for all six songs
+        self.assertEqual(len(added[0]["EnqueuedURIs"].split(" ")), 6)
         self.assertEqual(d.reasons()[result["songs"][0]["id"]], "deep cut from Live")
         self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:first?sid=12&sn=2"), "Band: deep cuts")
 
@@ -707,17 +711,31 @@ class Opus1(unittest.TestCase):
         def fake(method, path, params=None, body=None):
             pages.append((path, params["offset"]))
             n = 50 if params["offset"] == 0 else 7
-            return {"items": [{"track": {"uri": f"spotify:track:{params['offset'] + i:022d}", "name": f"Song {params['offset'] + i}", "artists": [{"name": "A"}]}} for i in range(n)]}
+            return {"total": 57, "items": [{"track": {"uri": f"spotify:track:{params['offset'] + i:022d}", "name": f"Song {params['offset'] + i}", "artists": [{"name": "A"}]}} for i in range(n)]}
         d.spotify = fake
         said = []
-        result = d.liked_songs(said.append)
-        self.assertEqual((pages, len(result["songs"]), result["songs"][0]["name"], result["saved"]), ([("/me/tracks", 0), ("/me/tracks", 50)], 57, "Song 0", None))
-        self.assertEqual(said[-1], "Loading your Liked Songs… 57")
-        self.assertEqual(d.play_discovery(self.snap, result), "Playing Liked Songs · 57 songs")
+        self.assertEqual(d.play_liked_songs(self.snap, said.append), "Playing Liked Songs · 57 songs")
+        self.assertEqual(pages, [("/me/tracks", 0), ("/me/tracks", 50)])
+        self.assertEqual(said, ["Playing Liked Songs · loading the rest: 50 of 57", "Playing Liked Songs · loading the rest: 57 of 57"])
+        calls = [c[0] for c in self.house.office.calls]
+        sizes = [c[1]["NumberOfURIs"] for c in self.house.office.calls if c[0] == "AddMultipleURIsToQueue"]
+        self.assertEqual(sizes, ["16", "16", "16", "2", "7"])                     # sixteen at a time: the first page, then the rest
+        self.assertLess(calls.index("Play"), len(calls) - 1 - calls[::-1].index("AddMultipleURIsToQueue"))   # music starts before everything is loaded
         self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:first?sid=12&sn=2"), "Liked Songs")
         d.spotify = lambda *a, **k: {"items": []}
         with self.assertRaisesRegex(d.SonosError, "no Liked Songs"):
-            d.liked_songs()
+            d.play_liked_songs(self.snap)
+
+    def test_new_music_starts_with_shuffle_off_and_shuffle_is_put_back(self):
+        d.spotify = lambda method, path, *a, **k: {"devices": []}
+        self.house.play_mode = "SHUFFLE_NOREPEAT"
+        d.start_music(self.snap, {"kind": "playlist", "uri": "spotify:playlist:abc", "name": "Mix", "by": ""})
+        did = [(c[0], c[1].get("NewPlayMode")) for c in self.house.office.calls if c[0] in ("SetPlayMode", "AddURIToQueue", "Seek", "Play", "RemoveTrackRangeFromQueue")]
+        self.assertEqual(did, [("SetPlayMode", "NORMAL"), ("AddURIToQueue", None), ("Seek", None), ("Play", None), ("RemoveTrackRangeFromQueue", None), ("SetPlayMode", "SHUFFLE_NOREPEAT")])
+        self.house.play_mode = "NORMAL"
+        before = len(self.house.office.calls)
+        d.start_music(self.snap, {"kind": "playlist", "uri": "spotify:playlist:abc", "name": "Mix", "by": ""})
+        self.assertNotIn("SetPlayMode", [c[0] for c in self.house.office.calls[before:]])    # nothing to switch when shuffle is off
 
     def test_tab_moves_to_the_other_group(self):
         anchor, _ = d.act(self.snap, "next-group", 0)

@@ -192,10 +192,10 @@ def set_shuffle(lead, now, on):
 
 
 def queue_tracks(host):
-    """Everything in the speakers' queue, in order: (the first track's address, [{"title", "artist"}]). At most 1000 tracks.
+    """Everything in the speakers' queue, in order: (the first track's address, [{"title", "artist"}]). At most 2500 tracks.
     The first track's address is how the player recognises a queue it filled itself."""
     items, first = [], ""
-    while len(items) < 1000:
+    while len(items) < 2500:
         got = soap(host, "ContentDirectory", "Browse", wait=15, ObjectID="Q:0", BrowseFlag="BrowseDirectChildren", Filter="dc:title,dc:creator",
                    StartingIndex=len(items), RequestedCount=200, SortCriteria="")
         page = re.findall(r"<item .*?</item>", got.get("Result", ""), re.S)
@@ -618,16 +618,64 @@ def queue_on_sonos(lead, item):
     raise SonosError(f"the speakers would not take that from Spotify ({failure})")
 
 
+def start_from_queue(lead, add):
+    """Put new music in the speakers' queue with `add` (which returns the position of its first track), start it, and
+    drop what was queued before. Shuffle is switched off while this happens and put back after: with shuffle on, the
+    speakers count tracks in their shuffled order, so the new music would start at the wrong song and the old tracks
+    would stay."""
+    try:
+        mode = soap(lead["host"], "AVTransport", "GetTransportSettings", InstanceID=0).get("PlayMode", "NORMAL")
+    except SonosError:
+        mode = "NORMAL"
+    shuffled = mode.startswith("SHUFFLE") and mode in SHUFFLE_FLIP
+    if shuffled:
+        soap(lead["host"], "AVTransport", "SetPlayMode", InstanceID=0, NewPlayMode=SHUFFLE_FLIP[mode])
+    try:
+        first = add()
+        soap(lead["host"], "AVTransport", "SetAVTransportURI", InstanceID=0, CurrentURI=f"x-rincon-queue:{lead['uuid']}#0", CurrentURIMetaData="")
+        soap(lead["host"], "AVTransport", "Seek", InstanceID=0, Unit="TRACK_NR", Target=first)
+        soap(lead["host"], "AVTransport", "Play", InstanceID=0, Speed=1)
+        if first > 1:  # the new music is playing: drop what was queued before it
+            try:
+                soap(lead["host"], "AVTransport", "RemoveTrackRangeFromQueue", wait=20, InstanceID=0, UpdateID=0, StartingIndex=1, NumberOfTracks=first - 1)
+            except SonosError:
+                pass  # the old tracks stay in the queue, behind nothing that matters
+    finally:
+        if shuffled:
+            try:
+                soap(lead["host"], "AVTransport", "SetPlayMode", InstanceID=0, NewPlayMode=mode)
+            except SonosError:
+                pass
+
+
+def queue_songs(lead, songs):
+    """Add songs to the end of the speakers' queue, sixteen at a time. Returns the queue position of the first one."""
+    _, key, kind_class = SONOS_QUEUE_FORMS["track"]
+    first, failure = None, None
+    for start in range(0, len(songs), 16):
+        batch = [t["uri"].replace(":", "%3a") for t in songs[start:start + 16]]
+        for service in SONOS_SPOTIFY_SERVICES:
+            metas = [('<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+                      'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+                      f'<item id="{key}{u}" parentID="-1" restricted="true"><dc:title></dc:title><upnp:class>{kind_class}</upnp:class>'
+                      f'<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON{service}_X_#Svc{service}-0-Token</desc></item></DIDL-Lite>')
+                     for u in batch]
+            try:
+                got = soap(lead["host"], "AVTransport", "AddMultipleURIsToQueue", wait=90, InstanceID=0, UpdateID=0, NumberOfURIs=len(batch),
+                           EnqueuedURIs=" ".join(batch), EnqueuedURIsMetaData=" ".join(metas), ContainerURI="", ContainerMetaData="",
+                           DesiredFirstTrackNumberEnqueued=0, EnqueueAsNext=0)
+                first = first or int(got.get("FirstTrackNumberEnqueued") or 1)
+                failure = None
+                break
+            except (SonosError, ValueError) as e:
+                failure = e
+        if failure:
+            raise SonosError(f"the speakers would not take those songs from Spotify ({failure})")
+    return first
+
+
 def play_on_sonos(lead, item):
-    first = queue_on_sonos(lead, item)
-    soap(lead["host"], "AVTransport", "SetAVTransportURI", InstanceID=0, CurrentURI=f"x-rincon-queue:{lead['uuid']}#0", CurrentURIMetaData="")
-    soap(lead["host"], "AVTransport", "Seek", InstanceID=0, Unit="TRACK_NR", Target=first)
-    soap(lead["host"], "AVTransport", "Play", InstanceID=0, Speed=1)
-    if first > 1:  # the new music is playing: drop what was queued before it
-        try:
-            soap(lead["host"], "AVTransport", "RemoveTrackRangeFromQueue", wait=20, InstanceID=0, UpdateID=0, StartingIndex=1, NumberOfTracks=first - 1)
-        except SonosError:
-            pass  # the old tracks stay in the queue, behind nothing that matters
+    start_from_queue(lead, lambda: queue_on_sonos(lead, item))
     remember_source(lead, item)
 
 
@@ -923,18 +971,11 @@ def reasons():
 def play_discovery(snap, result):
     """Put a finished set on the speakers that are playing, song by song, and remember why each song is in it."""
     lead = lead_of(snap)
-    first = None
-    for t in result["songs"]:
-        at = queue_on_sonos(lead, {"kind": "track", "uri": t["uri"], "name": t["name"], "by": t["by"]})
-        first = first or at
-    soap(lead["host"], "AVTransport", "SetAVTransportURI", InstanceID=0, CurrentURI=f"x-rincon-queue:{lead['uuid']}#0", CurrentURIMetaData="")
-    soap(lead["host"], "AVTransport", "Seek", InstanceID=0, Unit="TRACK_NR", Target=first)
-    soap(lead["host"], "AVTransport", "Play", InstanceID=0, Speed=1)
-    if first > 1:
-        try:
-            soap(lead["host"], "AVTransport", "RemoveTrackRangeFromQueue", wait=20, InstanceID=0, UpdateID=0, StartingIndex=1, NumberOfTracks=first - 1)
-        except SonosError:
-            pass
+
+    def add():
+        return queue_songs(lead, result["songs"])
+
+    start_from_queue(lead, add)
     remember_source(lead, {"name": result["name"], "kind": "playlist"})
     why = dict(list(reasons().items())[-400:])
     why.update({t["id"]: t["why"] for t in result["songs"] if t["why"]})
@@ -949,29 +990,34 @@ def play_discovery(snap, result):
     return f"Playing {result['name']} · {len(result['songs'])} songs · {saved}"
 
 
-LIKED_LIMIT = 100  # how many Liked Songs are put on the speakers, most recently liked first
+LIKED_LIMIT = 2000  # the most Liked Songs put on the speakers, most recently liked first
 
 
-def liked_songs(tell=lambda text: None):
-    """The user's Liked Songs, most recently liked first, as a set the speakers can play. Liked Songs is not a
-    playlist as far as Spotify's interface for apps goes, so its songs are read and queued one by one."""
-    songs = []
-    while len(songs) < LIKED_LIMIT:
+def play_liked_songs(snap, tell=lambda text: None):
+    """Play the user's Liked Songs, most recently liked first. Liked Songs is not a playlist as far as Spotify's
+    interface for apps goes, so its songs are read and queued page by page: the music starts with the first page and
+    the rest is added behind it while it plays. Returns the sentence to show when all of it is loaded."""
+    lead, loaded, total = lead_of(snap), 0, None
+    while loaded < LIKED_LIMIT:
         try:
-            page = spotify("GET", "/me/tracks", {"limit": 50, "offset": len(songs)})
+            page = spotify("GET", "/me/tracks", {"limit": 50, "offset": loaded})
         except SonosError as e:
             raise needs_library(e) from None
         rows = page.get("items") or []
-        for row in rows:
-            t = entry("track", row.get("track") or row.get("item")) if isinstance(row, dict) else None
-            if t:
-                songs.append(dict(t, why="", id=t["uri"].split(":")[-1]))
-        tell(f"Loading your Liked Songs… {len(songs)}")
+        total = page.get("total") if isinstance(page.get("total"), int) else total
+        songs = [t for t in (entry("track", row.get("track") or row.get("item")) if isinstance(row, dict) else None for row in rows) if t]
+        if not loaded and not songs:
+            raise SonosError("You have no Liked Songs yet. Press l while a song plays to like it.")
+        if not loaded:
+            start_from_queue(lead, lambda: queue_songs(lead, songs))
+            remember_source(lead, {"name": "Liked Songs", "kind": "playlist"})
+        elif songs:
+            queue_songs(lead, songs)
+        loaded += len(rows)
+        tell(f"Playing Liked Songs · loading the rest: {min(loaded, total or loaded)} of {min(total or loaded, LIKED_LIMIT)}")
         if len(rows) < 50:
             break
-    if not songs:
-        raise SonosError("You have no Liked Songs yet. Press l while a song plays to like it.")
-    return {"name": "Liked Songs", "source": "Liked Songs", "songs": songs[:LIKED_LIMIT], "saved": None}
+    return f"Playing Liked Songs · {min(loaded, LIKED_LIMIT)} songs"
 
 
 def spotify_link(text):
@@ -1725,7 +1771,7 @@ def remote():
 
     def play_liked(state):
         try:  # reading and queueing a hundred songs takes several seconds, so all of it happens beside the main loop
-            job["note"] = play_discovery(state, liked_songs(lambda text: job.__setitem__("text", text)))
+            job["note"] = play_liked_songs(state, lambda text: job.__setitem__("text", text))
         except SonosError as e:
             job["error"] = str(e)
 
@@ -2088,7 +2134,7 @@ def main(argv):
                 carry_out(snap, todo, music)
                 print(music.get("said") or say)
                 if music.get("job") and music["job"]["do"] == "liked":
-                    print(play_discovery(snap, liked_songs(lambda text: print(text, flush=True))))
+                    print(play_liked_songs(snap, lambda text: print(text, flush=True)))
                 elif music.get("job"):
                     result = discover(snap, music["job"]["item"], lambda text: print(text, flush=True), music["job"].get("seed", ""))
                     for t in result["songs"]:
