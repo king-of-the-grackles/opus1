@@ -1,5 +1,5 @@
 """opus1 against stand-in speakers. Run: python3 -m unittest discover tests"""
-import html, importlib.machinery, importlib.util, json, os, re, shutil, tempfile, threading, unittest
+import contextlib, html, importlib.machinery, importlib.util, io, json, os, re, shutil, tempfile, threading, types, unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "opus1.py")
@@ -7,6 +7,7 @@ _loader = importlib.machinery.SourceFileLoader("opus1", SRC)
 _spec = importlib.util.spec_from_loader("opus1", _loader)
 d = importlib.util.module_from_spec(_spec); _loader.exec_module(d)
 d.ANY_PORT = True
+KEYRING_SET = d.keyring_set  # the real one; each test swaps in a stand-in
 
 DIDL = ('<DIDL-Lite><item><res>x-sonos-spotify:spotify:track:0123456789abcdef?sid=12</res><dc:title>Rock &amp; Roll</dc:title>'
         '<dc:creator>The Band</dc:creator><upnp:album>Live</upnp:album></item></DIDL-Lite>')
@@ -634,6 +635,48 @@ class Opus1(unittest.TestCase):
         self.assertFalse(d.can_open_window())                            # no such terminal: plain opus1 runs where it is
         with self.assertRaises(d.SonosError):
             d.open_window()
+
+    def test_on_a_mac_ghostty_is_opened_as_an_app_wherever_it_is_installed(self):
+        started, tmp = [], os.path.realpath(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, tmp)
+        for obj, name in ((d.subprocess, "Popen"), (d.shutil, "which"), (d, "float_on_hyprland"), (d, "MAC"), (d, "MAC_GHOSTTY")):
+            self.addCleanup(setattr, obj, name, getattr(obj, name))
+        self.addCleanup(os.environ.__setitem__, "HOME", os.environ["HOME"])
+        d.subprocess.Popen = lambda cmd, **k: started.append(cmd)
+        d.float_on_hyprland = lambda: None
+        d.MAC, d.MAC_GHOSTTY, os.environ["HOME"] = True, os.path.join(tmp, "Applications", "Ghostty.app"), os.path.join(tmp, "home")
+        brew = os.path.join(tmp, "Caskroom", "Ghostty.app")                # Homebrew: the `ghostty` command points into the app
+        os.makedirs(os.path.join(brew, "Contents", "MacOS")); open(os.path.join(brew, "Contents", "MacOS", "ghostty"), "w").close()
+        os.makedirs(os.path.join(tmp, "bin")); os.symlink(os.path.join(brew, "Contents", "MacOS", "ghostty"), os.path.join(tmp, "bin", "ghostty"))
+        paths = {"ghostty": os.path.join(tmp, "bin", "ghostty"), "opus1": "/usr/bin/opus1"}
+        d.shutil.which = lambda name: paths.get(name)
+        d.open_window()
+        self.assertEqual(started[-1][:4] + started[-1][-3:], ["open", "-na", brew, "--args", "-e", "/usr/bin/opus1", "here"])
+        mine = os.path.join(tmp, "home", "Applications", "Ghostty.app")   # in ~/Applications, with no `ghostty` command
+        os.makedirs(mine); del paths["ghostty"]
+        self.assertEqual(d.terminal_found(), "ghostty")
+        d.open_window()
+        self.assertEqual(started[-1][:3], ["open", "-na", mine])
+        shutil.rmtree(mine); paths["ghostty"] = os.path.join(tmp, "Caskroom")  # a command outside any app: the Mac finds the app by name
+        d.open_window()
+        self.assertEqual(started[-1][:3], ["open", "-na", "Ghostty"])
+        self.assertFalse([cmd for cmd in started if cmd[0] != "open"])    # on a Mac the ghostty program itself is never started
+        del paths["ghostty"]
+        self.assertIsNone(d.terminal_found())                             # no Ghostty anywhere, and no kitty
+
+    def test_forgetting_the_spotify_sign_in_on_a_mac_fails_when_the_keychain_keeps_it(self):
+        ran = []
+        for obj, name in ((d.subprocess, "run"), (d, "MAC")):
+            self.addCleanup(setattr, obj, name, getattr(obj, name))
+        d.keyring_set = KEYRING_SET
+        for mac, code, ok in ((True, 0, True), (True, d.KEYCHAIN_NOT_FOUND, True), (True, 51, False), (False, 0, True)):
+            d.MAC = mac                                                   # 44: nothing was stored; 51: the Keychain refused
+            d.subprocess.run = lambda cmd, code=code, **k: ran.append(cmd) or types.SimpleNamespace(returncode=code, stdout=b"", stderr=b"")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                result = d.main(["opus1", "spotify-logout"])
+            self.assertEqual(ran[-1][:2], ["security", "delete-generic-password"] if mac else ["secret-tool", "clear"])
+            self.assertEqual((result, "forgotten" in out.getvalue()), (0, True) if ok else (1, False))
+            self.assertEqual("still stored" in err.getvalue(), not ok)
 
     def test_a_long_title_or_album_slides_and_is_never_cut_with_dots(self):
         now = self.snap["active"]["now"]

@@ -377,6 +377,7 @@ KINDS = ("playlist", "album", "track", "artist")
 
 
 MAC = sys.platform == "darwin"
+KEYCHAIN_NOT_FOUND = 44  # `security` exits with this when the Keychain holds no such item (errSecItemNotFound)
 
 
 def keyring_tool():
@@ -401,7 +402,9 @@ def keyring_get():
 def keyring_set(data):
     if MAC:
         if not data:
-            subprocess.run(["security", "delete-generic-password", "-a", "spotify", "-s", "opus1"], capture_output=True, timeout=10)
+            done = subprocess.run(["security", "delete-generic-password", "-a", "spotify", "-s", "opus1"], capture_output=True, timeout=10)
+            if done.returncode not in (0, KEYCHAIN_NOT_FOUND):  # nothing stored is what was wanted; any other refusal is not
+                raise SonosError("could not remove the Spotify sign-in from the Keychain; it is still stored")
             return
         # Given on standard input, not as an argument, so the tokens never show in the list of running programs.
         packed = base64.b64encode(json.dumps(data).encode()).decode()
@@ -1125,9 +1128,23 @@ def window_size():
 MAC_GHOSTTY = "/Applications/Ghostty.app"
 
 
+def mac_ghostty():
+    """The Ghostty app on a Mac, for `open -a`: its folder in /Applications or ~/Applications, or the app the `ghostty`
+    command lives in (Homebrew's points into it). A `ghostty` command outside any app gives the name, for the Mac to
+    look up. "" when there is no Ghostty."""
+    places = [MAC_GHOSTTY, os.path.expanduser("~/Applications/Ghostty.app")]
+    command = shutil.which("ghostty")
+    if command:
+        path = os.path.realpath(command)  # .../Ghostty.app/Contents/MacOS/ghostty
+        while path != os.path.dirname(path) and not path.endswith(".app"):
+            path = os.path.dirname(path)
+        places += [path] if path.endswith(".app") else []
+    return next((p for p in places if os.path.isdir(p)), "Ghostty" if command else "")
+
+
 def terminal_found():
     """The picture-showing terminal installed here: "ghostty", "kitty" or None. On a Mac, Ghostty is an app, not a command."""
-    if shutil.which("ghostty") or (MAC and os.path.isdir(MAC_GHOSTTY)):
+    if mac_ghostty() if MAC else shutil.which("ghostty"):
         return "ghostty"
     return "kitty" if shutil.which("kitty") else None
 
@@ -1143,8 +1160,8 @@ def open_window():
     me = [shutil.which("opus1") or os.path.abspath(sys.argv[0]), "here"]
     wide, high = FIT_COLS + 4, FIT_ROWS + 2
     found = terminal_found()
-    if found == "ghostty" and MAC and os.path.isdir(MAC_GHOSTTY):  # a Mac app is started with `open`; its own copy quits with the player
-        cmd = ["open", "-na", MAC_GHOSTTY, "--args", f"--window-width={wide}", f"--window-height={high}", "--title=OPUS1", "--background-opacity=1",
+    if found == "ghostty" and MAC:  # a Mac app is started with `open`, wherever it is installed; its own copy quits with the player
+        cmd = ["open", "-na", mac_ghostty(), "--args", f"--window-width={wide}", f"--window-height={high}", "--title=OPUS1", "--background-opacity=1",
                "--window-save-state=never", "--quit-after-last-window-closed=true", "--confirm-close-surface=false", "-e", *me]
     elif found == "ghostty":
         cmd = ["ghostty", f"--window-width={wide}", f"--window-height={high}", "--title=OPUS1", "--class=opus1.window", "--background-opacity=1", "-e", *me]  # opaque: the cover and text stay readable
