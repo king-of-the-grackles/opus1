@@ -1959,7 +1959,7 @@ def remote():
                 q = queues.get(lead["uuid"])
                 listed_title = q["items"][now["track"] - 1]["title"] if q and q.get("items") and 0 < now["track"] <= len(q["items"]) else None
                 age = time.time() - q["at"] if q and q.get("at") else 0
-                changed = q is not None and q.get("at") and ((q["total"] != now["tracks"] and age > (30 if now["tracks"] > 300 else 8))  # a list still growing: look now and then
+                changed = q is not None and q.get("at") and ((q["total"] != now["tracks"] and age > (60 if now["tracks"] > 300 else 8))  # a list still growing: look now and then
                                                              or (listed_title is not None and listed_title != now["title"] and age > 3))
                 if now.get("queue") and (q is None or changed or (q.get("at") and time.time() - q["at"] > 60)):
                     queues[lead["uuid"]] = dict(q or {"update": "", "items": []}, total=now["tracks"], at=0)  # at 0: being loaded
