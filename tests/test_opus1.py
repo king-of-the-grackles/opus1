@@ -534,6 +534,16 @@ class Opus1(unittest.TestCase):
         self.assertEqual(d.understand(self.snap, asked, music)[1], [{"do": "discover", "item": None, "seed": asked}])
         self.assertEqual(d.understand(self.snap, "play my liked songs", music)[1], [{"do": "liked"}])
 
+    def test_a_reason_may_be_a_full_sentence(self):
+        self.addCleanup(setattr, d, "ask_model", d.ask_model)
+        why = "Temple of the Dog, the supergroup Cornell formed in 1990 as a tribute to Andrew Wood"
+        sent = []
+        d.ask_model = lambda model, rules, prompt, wait=45: (sent.append(rules), json.dumps({"name": "x", "picks": [{"title": "Hunger Strike", "artist": "Temple of the Dog", "why": why}, {"title": "Long", "artist": "A", "why": "y" * 300}]}))[1]
+        picks = d.discovery_picks("x", [], "Chris Cornell")[1]
+        self.assertEqual((picks[0]["why"], len(picks[1]["why"])), (why, d.WHY_LENGTH))
+        self.assertIn("at most 100 characters", sent[0])
+        self.assertIn("at most 100 characters", d.DISCOVER_RULES)
+
     def test_a_long_playlist_name_is_cut_at_a_word(self):
         self.assertEqual(d.short_name("Audioslave & Cornell: Deep Cuts and Links"), "Audioslave & Cornell: Deep Cuts")
         self.assertEqual(d.short_name("Rick Astley: Hits, Roots & the PWL Family"), "Rick Astley: Hits, Roots & the PWL")
