@@ -421,13 +421,13 @@ class Opus1(unittest.TestCase):
     def test_a_discovery_set_keeps_only_real_songs_that_are_not_in_the_source(self):
         for name in ("discovery_picks", "save_playlist"):
             self.addCleanup(setattr, d, name, getattr(d, name))
-        d.discovery_picks = lambda name, songs: ("Band: deep cuts", [
+        d.discovery_picks = lambda name, songs, **more: ("Band: deep cuts", [
             {"title": "One", "artist": "The Band", "why": "already in the list"},
             {"title": "Deep Cut", "artist": "The Band", "why": "deep cut from Live"},
             {"title": "Side Song (Remastered)", "artist": "Side Project", "why": "The Band side project"},
             {"title": "Made Up", "artist": "Nobody", "why": "does not exist"},
             {"title": "Wrong Artist", "artist": "The Band", "why": "a cover by someone else"}] + [
-            {"title": f"Extra {i}", "artist": "Guest", "why": "The Band guests"} for i in range(4)])
+            {"title": f"Extra {i}", "artist": "Guest", "why": "The Band guests"} for i in range(4)], 25)
         catalogue = {"deep cut": ("Deep Cut", "The Band"), "side song": ("Side Song", "Side Project, The Band"), "wrong artist": ("Wrong Artist", "Tribute Act")}
         catalogue.update({f"extra {i}": (f"Extra {i} - 2014 Remaster", "Guest") for i in range(4)})
         def fake(method, path, params=None, body=None):
@@ -455,6 +455,92 @@ class Opus1(unittest.TestCase):
         self.assertNotIn("↳", line("Liked Songs"))                       # the same song in other music carries no reason
         self.assertEqual(d.source_name("RINCON_A", "x-sonos-spotify:first?sid=12&sn=2"), "Band: deep cuts")
 
+    def found_as_asked(self):
+        """A stand-in Spotify search on which every song asked for exists, by the artist asked for."""
+        def fake(method, path, params=None, body=None):
+            title, artist = params["q"].split("track:")[1].split(" artist:")
+            return {"tracks": {"items": [{"uri": "spotify:track:" + (d.plain_words(title + artist).replace(" ", "") + "0" * 22)[:22], "name": title, "artists": [{"name": artist}]}]}}
+        return fake
+
+    def test_every_build_is_logged_with_what_became_of_each_pick(self):
+        for name in ("discovery_picks", "save_playlist"):
+            self.addCleanup(setattr, d, name, getattr(d, name))
+        rounds = []
+        def picks(name, songs, seed="", **more):
+            rounds.append(more)
+            if more.get("skip"):                                              # the second request: other artists
+                return "ignored", [{"title": f"More {i}", "artist": f"Peer {i}", "why": "same scene"} for i in range(more["count"])], 25
+            return "Astley and the late 80s", [{"title": f"Hit {i}", "artist": "Rick Astley", "why": "anchor"} for i in range(10)] + [
+                {"title": "Gone", "artist": "Nobody", "why": "not on Spotify"}, {"title": "Hit 0", "artist": "Rick Astley", "why": "again"}] + [
+                {"title": f"Era {i}", "artist": f"Act {i}", "why": "same year"} for i in range(8)], 4
+        d.discovery_picks = picks
+        real = self.found_as_asked()
+        d.spotify = lambda method, path, params=None, body=None: {"tracks": {"items": []}} if "Gone" in params["q"] else real(method, path, params, body)
+        d.save_playlist = lambda *a: "spotify:playlist:x"
+        said = []
+        result = d.discover(self.snap, None, said.append, "Rick Astley and that era of music")
+        by = [t["by"] for t in result["songs"]]
+        self.assertEqual((by.count("Rick Astley"), len(by)), (4, 25))         # no more than the model's own limit; topped up to a full set
+        self.assertEqual(len(rounds), 2)                                       # one more request, not a loop
+        self.assertEqual((rounds[1]["count"], rounds[1]["full"], len(rounds[1]["skip"])), (26, ["Rick Astley"], 20))
+        self.assertTrue(any("12 songs so far" in text for text in said), said)
+        log = d.builds()[-1]
+        self.assertEqual((log["request"], log["name"], log["most"], log["kept"], log["rounds"], log["saved"]),
+                         ("Rick Astley and that era of music", "Astley and the late 80s", 4, 25, 2, True))
+        results = [p["result"] for p in log["picks"]]
+        self.assertEqual({r: results.count(r) for r in set(results)},
+                         {"kept": 25, "too many by one artist": 6, "not found on Spotify": 1, "picked twice": 1, "not needed": 13})
+        shown = "\n".join(d.show_build(log))
+        self.assertIn("kept 25 of 46 picks · at most 4 by one artist · topped up · saved", shown)
+        self.assertIn("Gone · Nobody  (not found on Spotify)", shown)
+        d.discovery_picks = lambda *a, **k: (_ for _ in ()).throw(d.SonosError("The model did not answer"))
+        with self.assertRaises(d.SonosError):
+            d.discover(self.snap, None, lambda text: None, "yacht rock")
+        self.assertEqual([(b["request"], b.get("error")) for b in d.builds()][-1], ("yacht rock", "The model did not answer"))   # a failure is logged too
+        self.assertIn("failed: The model did not answer", "\n".join(d.show_build(d.builds()[-1])))
+
+    def test_a_request_about_my_liked_songs_shows_them_to_the_playlist_model(self):
+        for text in ("Build a good deep work playlist based on songs I have on my favorites list", "a mix from my liked songs",
+                     "make a playlist of songs I've liked that suit a run", "something from my library for a dinner"):
+            self.assertTrue(d.LIKED_WORDS.search(text), text)
+        for text in ("build me a yacht rock playlist", "songs like Outkast", "a playlist my kids would like", "Rick Astley hits"):
+            self.assertFalse(d.LIKED_WORDS.search(text), text)
+        for name in ("ask_model", "save_playlist", "ask_chat"):
+            self.addCleanup(setattr, d, name, getattr(d, name))
+        search, sent = self.found_as_asked(), []
+        def fake(method, path, params=None, body=None):
+            if path == "/me/tracks":
+                return {"items": [{"track": {"uri": f"spotify:track:{i:022d}", "name": f"Liked {i}", "artists": [{"name": "Tycho"}]}} for i in range(7)] if not params["offset"] else []}
+            return search(method, path, params, body)
+        d.spotify = fake
+        d.ask_model = lambda model, rules, prompt, wait=45: (sent.append((model, rules, prompt)), json.dumps({"name": "Deep Work: A Very Long Name That Runs And Runs", "most": 2, "picks": [
+            {"title": f"Liked {i}", "artist": "Tycho", "why": "from your Liked Songs"} for i in range(3)] + [{"title": f"New {i}", "artist": f"Act {i}", "why": "fits"} for i in range(30)]}))[1]
+        d.save_playlist = lambda *a: "spotify:playlist:x"
+        result = d.discover(self.snap, None, lambda text: None, "Build a deep work playlist based on my favorites")
+        model, rules, prompt = sent[0]
+        self.assertEqual(model, d.PLAYLIST_MODEL)
+        self.assertIn("refers to the user's own Liked Songs", rules)
+        self.assertIn("- Liked 6 - Tycho", prompt)
+        self.assertTrue(prompt.endswith("Picks wanted: 40"))
+        self.assertEqual(len(sent), 1)                                         # 25 found: no second request
+        self.assertEqual([t["name"] for t in result["songs"]][:3], ["Liked 0", "Liked 1", "New 0"])   # a liked song may be picked; two by one artist at most
+        self.assertEqual(result["name"], "Deep Work: A Very Long Name That Runs")
+        self.assertEqual(d.builds()[-1]["liked"], 7)
+        d.discover(self.snap, None, lambda text: None, "yacht rock")
+        self.assertNotIn("Liked Songs", sent[-1][1] + sent[-1][2])              # other requests are not shown the library
+        d.ask_chat = lambda *a, **k: '{"say": "Playing your Liked Songs", "actions": [{"do": "liked"}]}'
+        music = {"playlists": [], "results": []}
+        asked = "Make a playlist for a run from my liked songs"
+        self.assertEqual(d.understand(self.snap, asked, music)[1], [{"do": "discover", "item": None, "seed": asked}])
+        self.assertEqual(d.understand(self.snap, "play my liked songs", music)[1], [{"do": "liked"}])
+
+    def test_a_long_playlist_name_is_cut_at_a_word(self):
+        self.assertEqual(d.short_name("Audioslave & Cornell: Deep Cuts and Links"), "Audioslave & Cornell: Deep Cuts")
+        self.assertEqual(d.short_name("Rick Astley: Hits, Roots & the PWL Family"), "Rick Astley: Hits, Roots & the PWL")
+        self.assertEqual(d.short_name("ATL: Dirty South Rising 1992-2004"), "ATL: Dirty South Rising 1992-2004")
+        self.assertEqual(d.short_name("x" * 60), "x" * 40)
+        self.assertEqual(d.short_name("  spaced \n out  "), "spaced out")
+
     def test_a_discovery_request_is_planned_but_run_by_the_caller(self):
         music = {"playlists": [{"kind": "playlist", "uri": "spotify:playlist:dw", "name": "Road Mix", "by": ""}], "results": []}
         _, todo = d.plan(self.snap, '{"say": "On it", "actions": [{"do": "discover", "playlist": "road mix"}]}', music)
@@ -467,12 +553,12 @@ class Opus1(unittest.TestCase):
         self.assertEqual(d.show_plan(todo), 'build a playlist from the request "Chris Cornell from Audioslave"')
         asked = []
         self.addCleanup(setattr, d, "discovery_picks", d.discovery_picks); self.addCleanup(setattr, d, "save_playlist", d.save_playlist)
-        d.discovery_picks = lambda name, songs, seed="": (asked.append((name, songs, seed)), ("Cornell: beyond", [{"title": f"Song {i}", "artist": "Soundgarden", "why": "Cornell's first band"} for i in range(6)]))[1]
+        d.discovery_picks = lambda name, songs, seed="", **more: (asked.append((name, songs, seed)), ("Cornell: beyond", [{"title": f"Song {i}", "artist": "Soundgarden", "why": "Cornell's first band"} for i in range(6)], 25))[1]
         d.spotify = lambda method, path, params=None, body=None: {"tracks": {"items": [{"uri": "spotify:track:" + d.plain_words(params["q"].split("track:")[1].split(" artist:")[0]).replace(" ", "") + "0123456789", "name": params["q"].split("track:")[1].split(" artist:")[0], "artists": [{"name": "Soundgarden"}]}]}}
         d.save_playlist = lambda *a: "spotify:playlist:x"
         self.snap["active"]["now"]["queue"] = False                      # nothing suitable is playing: a request in words needs no source
         result = d.discover(self.snap, None, lambda text: None, todo[0]["seed"])
-        self.assertEqual(asked, [("Chris Cornell from Audioslave", [], "Chris Cornell from Audioslave")])
+        self.assertEqual(asked[0], ("Chris Cornell from Audioslave", [], "Chris Cornell from Audioslave"))
         self.assertEqual((result["name"], len(result["songs"]), result["source"]), ("Cornell: beyond", 6, "Chris Cornell from Audioslave"))
         self.assertEqual(d.plan(self.snap, '{"say": "x", "actions": [{"do": "discover"}]}')[1], [])   # needs Spotify
 
@@ -549,7 +635,7 @@ class Opus1(unittest.TestCase):
         self.assertEqual((seen[0][0], seen[0][seen[0].index("--model") + 1], seen[0][seen[0].index("--tools") + 1]), ("claude", d.CHAT_MODEL, ""))
         said = []
         self.addCleanup(setattr, d, "discovery_picks", d.discovery_picks)
-        d.discovery_picks = lambda *a, **k: ("x", [])
+        d.discovery_picks = lambda *a, **k: ("x", [], 25)
         try:
             d.discover(self.snap, None, said.append, "yacht rock")
         except d.SonosError as e:

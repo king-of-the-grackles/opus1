@@ -27,6 +27,9 @@ around them: the other bands they played in, the deep cuts, the guest appearance
 Name a genre, a mood or an era and it picks what belongs. Every song shows why it is there while it plays (the
 amber line under the artist), and the playlist is saved to your Spotify account.
 
+Say "from my liked songs" or "based on my favorites" and it works from your Liked Songs. `opus1 builds` shows how
+the last playlists came out: the request, the songs kept, and every pick that was dropped and why.
+
 **1. Ask.**
 
 ![A request for a playlist typed into OPUS1](docs/playlist-request.png)
