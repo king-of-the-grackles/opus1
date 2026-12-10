@@ -335,6 +335,15 @@ class Opus1(unittest.TestCase):
         self.assertIn("SA_RINCON3079_X_#Svc3079-0-Token", sent["SetAVTransportURI"]["CurrentURIMetaData"])
         self.assertIn("Play", sent)
 
+    def test_the_cursor_stays_on_a_chosen_track_until_the_speakers_report_it(self):
+        landing = (7, 100.0)                                              # Enter on the eighth track; wait until 100 at most
+        self.assertEqual(d.after_jump(landing, 7, 2, now=96), (7, landing))   # the speakers still report the old track: no flick back to it
+        self.assertEqual(d.after_jump(landing, 7, 7, now=96), (None, None))   # the new track is reported: follow the music again
+        self.assertEqual(d.after_jump(landing, 7, 2, now=101), (None, None))  # the speakers never moved: stop waiting
+        self.assertEqual(d.after_jump(landing, 9, 2, now=96), (9, None))      # the arrow keys moved on: the cursor is left alone
+        self.assertEqual(d.after_jump(landing, None, 2, now=96), (None, None))   # Esc
+        self.assertEqual(d.after_jump(None, 4, 2, now=96), (4, None))         # no jump under way: nothing changes
+
     def test_a_station_name_is_shown_without_a_track_list(self):
         self.snap["active"]["now"].update(queue=False, station="Miles Davis Radio")
         text = "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", line) for line in d.frame(self.snap, 0, 103, 15, tracks={"items": [], "source": "Miles Davis Radio"}))

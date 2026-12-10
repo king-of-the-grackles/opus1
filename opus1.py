@@ -1805,6 +1805,20 @@ def track_lines(tracks, current, focus, width, count, active=True):
     return out
 
 
+def after_jump(landing, focus, playing, now=None):
+    """Where the cursor goes after Enter on a track. The speakers take a moment to report the new track, and until they
+    do the cursor stays on the chosen one; without this it would flick back to the old track first. `landing` is
+    (the chosen track, when to stop waiting) or None; `playing` is the track the speakers report, counted from 0.
+    Returns (focus, landing): focus None means the cursor follows the music again."""
+    if not landing:
+        return focus, None
+    if focus != landing[0]:  # the arrow keys or Esc moved on: leave the cursor where it was put
+        return focus, None
+    if playing == landing[0] or (time.time() if now is None else now) > landing[1]:
+        return None, None
+    return focus, landing
+
+
 def frame(snap, cursor, cols, rows, note="", chat=None, results=None, art=None, tracks=None, focus=None, note_since=None, area=None):
     """The whole window as a list of lines, each at most `cols` wide when printed.
     art: {"cols": n, "rows": [one piece per row]} for the cover on the left. tracks: {"items": [...], "source": name}.
@@ -1976,6 +1990,7 @@ def remote():
             watch["wake"].clear()
 
     fresh = False  # set when music has just been started from here
+    landing = None            # after Enter on a track: (that track, when to stop waiting for the speakers to report it)
     queues, focus = {}, None  # queues: lead room -> {"update", "items", "total", "at"}; focus: cursor in the track list, or None
 
     def cover(key, showing):
@@ -2170,6 +2185,7 @@ def remote():
                     tracks = {"items": [], "source": now["station"]}
             if focus is not None and not (tracks and tracks["items"]):
                 focus = None
+            focus, landing = after_jump(landing, focus, snap["active"]["now"].get("track", 0) - 1 if snap else None)
             if shown_since is not None and shown != last_note:
                 shown_since = time.time()  # a message that arrived during this pass starts from its beginning
             lines = frame(snap, cursor, cols, rows, shown, typing, (music or {}).get("results"), art, tracks, focus, shown_since, area) if snap else [" " + (shown + " · trying again" if shown else "Looking for speakers…")]
@@ -2237,10 +2253,10 @@ def remote():
                         try:
                             soap(lead["host"], "AVTransport", "Seek", InstanceID=0, Unit="TRACK_NR", Target=focus + 1)
                             soap(lead["host"], "AVTransport", "Play", InstanceID=0, Speed=1)
-                            note = "Playing " + tracks["items"][focus]["title"]
-                        except SonosError as e:
-                            note = str(e)
-                        focus, note_until, fetched = None, time.time() + 6, time.time() - 1.4
+                            note, landing = "Playing " + tracks["items"][focus]["title"], (focus, time.time() + 5)
+                        except SonosError as e:  # nothing changed: the cursor goes back to the music
+                            note, focus = str(e), None
+                        note_until, fetched = time.time() + 6, time.time() - 1.4
                     continue
                 if raw in (b"\x1b[C", b"+", b"=", b"\x1b[D", b"-"):  # volume of every room that is playing, together
                     step = STEP if raw in (b"\x1b[C", b"+", b"=") else -STEP
