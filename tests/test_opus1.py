@@ -559,13 +559,22 @@ class Opus1(unittest.TestCase):
         self.assertTrue(d.running_out(dict(now, track=25), "Road Mix", 25))
         for other, source, loaded in ((dict(now, track=22), "Road Mix", 25),             # four songs still to go
                                       (dict(now, state="PAUSED_PLAYBACK"), "Road Mix", 25),
-                                      (dict(now, mode="SHUFFLE_NOREPEAT"), "Road Mix", 25),   # the last in the list is not the last to play
-                                      (dict(now, mode="REPEAT_ALL"), "Road Mix", 25),
+                                      (dict(now, mode="REPEAT_ALL"), "Road Mix", 25),      # with repeat the music does not end
+                                      (dict(now, mode="SHUFFLE"), "Road Mix", 25),
                                       (dict(now, queue=False), "Road Mix", 25),
                                       (now, "", 25),                                      # not started from this player
                                       (now, "Liked Songs", 25),
                                       (now, "Road Mix", 16)):                             # the track list is still loading
             self.assertFalse(d.running_out(other, source, loaded), (other, source, loaded))
+        mixed = dict(now, mode="SHUFFLE_NOREPEAT", track=4)                  # with shuffle the track number says nothing
+        self.assertFalse(d.running_out(mixed, "Road Mix", 25, heard=10))
+        self.assertTrue(d.running_out(mixed, "Road Mix", 25, heard=23))      # all but two have been heard
+        for mode in ("NORMAL", "SHUFFLE_NOREPEAT"):
+            ended = dict(now, state="STOPPED", track=1, mode=mode)           # at its end the speakers stop and go back to the first track
+            self.assertTrue(d.running_out(ended, "Road Mix", 25, since_playing=6), mode)
+            self.assertFalse(d.running_out(ended, "Road Mix", 25, since_playing=1), mode)     # a moment between two songs
+            self.assertFalse(d.running_out(ended, "Road Mix", 25, since_playing=900), mode)   # stopped long ago
+            self.assertFalse(d.running_out(ended, "Road Mix", 25), mode)                      # never seen playing by this player
         for name in ("ask_model", "discovery_picks"):
             self.addCleanup(setattr, d, name, getattr(d, name))
         d.spotify = self.found_as_asked()

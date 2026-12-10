@@ -14,7 +14,8 @@ find and start music, like songs and build playlists; with a language model it t
   opus1 builds [n]            show how the last playlists were built: the request, what was kept and what was dropped
 
 When a playlist or album started from the player is three songs from its end, more songs that fit are added behind
-it, so the music does not run out. The e key switches that off and on.
+it, so the music does not run out; with shuffle on, that is when all but three have been heard. The e key switches
+that off and on.
   opus1 spotify-login [id]    connect your Spotify account, using the client id of your own Spotify developer app
   opus1 spotify-logout        forget the Spotify sign-in
   opus1 frame                 print one frame of the player and exit (for screenshots)
@@ -1223,12 +1224,21 @@ def endless(turn=None):
     return not os.path.exists(path)
 
 
-def running_out(now, source, loaded):
-    """True when music this player started is within a few songs of its end, and its whole track list is known.
-    Not with shuffle or repeat, where the last song in the list is not the end of the music, and not for Liked Songs,
-    which are already long. `source` is the name of what is in the queue; `loaded` is how many of its tracks we hold."""
-    return bool(now.get("queue") and now.get("state") == "PLAYING" and now.get("mode") == "NORMAL" and source and source != "Liked Songs"
-                and now.get("tracks", 0) > 0 and loaded == now["tracks"] and 0 < now.get("track", 0) and now["tracks"] - now["track"] < EXTEND_AT)
+def running_out(now, source, loaded, heard=0, since_playing=None):
+    """True when music this player started is within a few songs of its end, or has just reached it, and its whole
+    track list is known. `source` is the name of what is in the queue and `loaded` how many of its tracks we hold.
+    With shuffle the track number says nothing about how much is left, so the count is of the tracks heard so far
+    (`heard`). Music that has stopped counts as having reached its end when it was playing a few seconds ago
+    (`since_playing`); a pause is a different state and never counts. Not with repeat, where the music does not end,
+    and not for Liked Songs, which are already long."""
+    if not (now.get("queue") and source and source != "Liked Songs" and now.get("mode") in ("NORMAL", "SHUFFLE_NOREPEAT")
+            and now.get("tracks", 0) > 0 and loaded == now["tracks"]):
+        return False
+    if now.get("state") == "STOPPED":
+        return since_playing is not None and 4 < since_playing < 120
+    if now.get("state") != "PLAYING" or not now.get("track", 0) > 0:
+        return False
+    return now["tracks"] - (heard if now["mode"] == "SHUFFLE_NOREPEAT" else now["track"]) < EXTEND_AT
 
 
 def build_named(name):
@@ -2137,6 +2147,7 @@ def remote():
     job = {}  # a discovery set being built: {"text": progress, "done": result, "error": message}
     more = {}  # songs being found for music that is about to run out: {"lead", "source", "first", "done": songs, "error": message}
     keep_going, gave_up = endless(), None  # gave_up: the queue a round failed for, so it is not asked for again and again
+    heard = {}  # the queue that is playing -> {"tracks": the track numbers heard so far, "at": when it was last seen playing}
 
     def top_up(source, items):
         try:
@@ -2322,6 +2333,14 @@ def remote():
             if focus is not None and not (tracks and tracks["items"]):
                 focus = None
             focus, landing = after_jump(landing, focus, snap["active"]["now"].get("track", 0) - 1 if snap else None)
+            if snap and tracks and tracks["items"] and q and q["update"]:
+                spot = (lead["uuid"], q["update"])
+                if spot not in heard:
+                    heard.clear()  # other music now: only the queue that is playing is counted
+                    heard[spot] = {"tracks": set(), "at": None}
+                if snap["active"]["now"]["state"] == "PLAYING":
+                    heard[spot]["tracks"].add(snap["active"]["now"]["track"])
+                    heard[spot]["at"] = time.time()
             if snap and more and ("done" in more or "error" in more):  # a round of more songs has come back
                 now, spot = snap["active"]["now"], (more["lead"]["uuid"], more["first"], more["size"])
                 same = bool(tracks and tracks["items"] and q) and (lead["uuid"], q["update"], tracks.get("source")) == (spot[0], spot[1], more["source"])
@@ -2344,10 +2363,12 @@ def remote():
                         note, note_until, fetched = result, time.time() + 12, 0.0
             elif snap and tracks and tracks["items"] and q and keep_going and not more and not job:
                 now = snap["active"]["now"]
-                if running_out(now, tracks.get("source"), len(tracks["items"])) and gave_up != (lead["uuid"], q["update"], now["tracks"]):
+                ears = heard.get((lead["uuid"], q["update"])) or {"tracks": set(), "at": None}
+                if running_out(now, tracks.get("source"), len(tracks["items"]), len(ears["tracks"]), time.time() - ears["at"] if ears["at"] else None) \
+                        and gave_up != (lead["uuid"], q["update"], now["tracks"]):
                     more.update(lead=lead, source=tracks["source"], first=q["update"], size=now["tracks"])
                     threading.Thread(target=top_up, args=(tracks["source"], list(tracks["items"])), daemon=True).start()
-                    note, note_until = "Nearly at the end: finding more songs that fit…", time.time() + 8
+                    note, note_until = ("The list has ended" if now["state"] == "STOPPED" else "Nearly at the end") + ": finding more songs that fit…", time.time() + 8
             if shown_since is not None and shown != last_note:
                 shown_since = time.time()  # a message that arrived during this pass starts from its beginning
             lines = frame(snap, cursor, cols, rows, shown, typing, (music or {}).get("results"), art, tracks, focus, shown_since, area) if snap else [" " + (shown + " · trying again" if shown else "Looking for speakers…")]
