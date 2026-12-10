@@ -30,6 +30,9 @@ amber line under the artist), and the playlist is saved to your Spotify account.
 Say "from my liked songs" or "based on my favorites" and it works from your Liked Songs. `opus1 builds` shows how
 the last playlists came out: the request, the songs kept, and every pick that was dropped and why.
 
+The music does not run out. When a playlist or album you started from OPUS1 is three songs from its end, more songs
+that fit are added behind it, each with its reason. Press `e` to switch that off or back on.
+
 **1. Ask.**
 
 ![A request for a playlist typed into OPUS1](docs/playlist-request.png)

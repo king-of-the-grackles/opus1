@@ -553,6 +553,59 @@ class Opus1(unittest.TestCase):
         self.assertIn("at most 100 characters", sent[0])
         self.assertIn("at most 100 characters", d.DISCOVER_RULES)
 
+    def test_music_about_to_run_out_gets_more_songs_behind_it(self):
+        now = {"queue": True, "state": "PLAYING", "mode": "NORMAL", "track": 23, "tracks": 25}
+        self.assertTrue(d.running_out(now, "Road Mix", 25))
+        self.assertTrue(d.running_out(dict(now, track=25), "Road Mix", 25))
+        for other, source, loaded in ((dict(now, track=22), "Road Mix", 25),             # four songs still to go
+                                      (dict(now, state="PAUSED_PLAYBACK"), "Road Mix", 25),
+                                      (dict(now, mode="SHUFFLE_NOREPEAT"), "Road Mix", 25),   # the last in the list is not the last to play
+                                      (dict(now, mode="REPEAT_ALL"), "Road Mix", 25),
+                                      (dict(now, queue=False), "Road Mix", 25),
+                                      (now, "", 25),                                      # not started from this player
+                                      (now, "Liked Songs", 25),
+                                      (now, "Road Mix", 16)):                             # the track list is still loading
+            self.assertFalse(d.running_out(other, source, loaded), (other, source, loaded))
+        for name in ("ask_model", "discovery_picks"):
+            self.addCleanup(setattr, d, name, getattr(d, name))
+        d.spotify = self.found_as_asked()
+        queue = [{"title": f"Old {i}", "artist": "The Band", "uri": f"x-sonos-spotify:spotify%3atrack%3a{i:022d}?sid=12"} for i in range(25)]
+        sent = []
+        picks = [{"title": "Old 3", "artist": "The Band", "why": "already there"}] + [{"title": f"Peer {i}", "artist": "Same Act", "why": "same scene"} for i in range(4)] + [
+            {"title": f"Next {i}", "artist": f"Act {i}", "why": f"Follows on: reason {i}"} for i in range(20)]
+        d.ask_model = lambda model, rules, prompt, wait=45: (sent.append((rules, prompt)), json.dumps({"name": "", "picks": picks}))[1]
+        songs = d.more_songs("Road Mix", queue)                              # not built here: carry the list on
+        rules, prompt = sent[0]
+        self.assertIn("continue a playlist or album that is about to end", rules)
+        self.assertIn('List "Road Mix":\n- Old 0 - The Band', prompt)
+        self.assertTrue(prompt.endswith(f"Picks wanted: {d.EXTEND_COUNT * 2}"))
+        self.assertEqual(len(songs), d.EXTEND_COUNT)
+        self.assertEqual([t["name"] for t in songs][:3], ["Peer 0", "Peer 1", "Next 0"])   # nothing already queued; two by one artist at most
+        log = d.builds()[-1]
+        self.assertEqual((log["extends"], log["source"], log["request"], log["kept"]), (True, "Road Mix", "", 15))
+        self.assertIn("more songs for Road Mix", d.show_build(log)[0])
+        self.assertIn("added to the queue", d.show_build(log)[1])
+        d.log_build({"at": "x", "request": "Creed deep cuts", "name": "Creed: Deep Cuts", "most": 25, "picks": [], "saved": True})
+        asked = []
+        d.discovery_picks = lambda name, songs, seed="", **k: (asked.append((seed, k)), ("", [{"title": f"Cut {i}", "artist": "Creed", "why": "deep cut"} for i in range(30)], 25))[1]
+        songs = d.more_songs("Creed: Deep Cuts", queue)                      # built here from a request: more of the same request
+        self.assertEqual((asked[0][0], len(asked[0][1]["skip"]), asked[0][1]["count"]), ("Creed deep cuts", 25, 30))
+        self.assertEqual(len(songs), 15)                                     # a one-artist playlist stays a one-artist playlist
+        d.discovery_picks = lambda *a, **k: ("", [{"title": "Old 1", "artist": "The Band", "why": "x"}], 25)
+        with self.assertRaisesRegex(d.SonosError, "could not find more songs"):
+            d.more_songs("Road Mix", queue)
+        self.assertIn("failed", "\n".join(d.show_build(d.builds()[-1])))
+        songs = [{"kind": "track", "uri": f"spotify:track:{i:022d}", "name": f"Next {i}", "by": "Act", "why": f"reason {i}", "id": f"{i:022d}"} for i in range(40, 43)]
+        before = len(self.house.office.calls)
+        self.assertEqual(d.add_more(d.lead_of(self.snap), "Road Mix", songs), "Added 3 more songs that fit Road Mix")
+        did = [c[0] for c in self.house.office.calls[before:]]
+        self.assertEqual(did, ["AddMultipleURIsToQueue"])                    # added behind the music; nothing else is touched
+        self.assertEqual(d.reasons()[songs[0]["id"]], {"why": "reason 40", "set": "Road Mix"})
+        d.add_more(d.lead_of(self.snap), "Road Mix", songs, start=True)      # the music had already ended: go on from the first new song
+        self.assertEqual([c[0] for c in self.house.office.calls][-2:], ["Seek", "Play"])
+        self.assertTrue(d.endless())                                         # on unless switched off, and the choice is kept
+        self.assertFalse(d.endless(False)); self.assertFalse(d.endless()); self.assertTrue(d.endless(True))
+
     def test_a_long_playlist_name_is_cut_at_a_word(self):
         self.assertEqual(d.short_name("Audioslave & Cornell: Deep Cuts and Links"), "Audioslave & Cornell: Deep Cuts")
         self.assertEqual(d.short_name("Rick Astley: Hits, Roots & the PWL Family"), "Rick Astley: Hits, Roots & the PWL")
